@@ -1,0 +1,45 @@
+# Diagnostic build: no radar driver, just dumps raw bytes seen on IO16 and IO17
+# (receive-only on both, nothing is driven) to find which pin the radar's TX is on.
+esphome:
+  name: rd03d
+  friendly_name: RD-03D Radar
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+uart:
+  - id: rx16
+    rx_pin: GPIO16
+    baud_rate: 256000
+    debug:
+      direction: RX
+      dummy_receiver: true
+      after:
+        timeout: 20ms
+        bytes: 64
+      sequence:
+        - lambda: |-
+            std::string s;
+            char h[4];
+            for (auto b : bytes) { snprintf(h, sizeof(h), "%02X ", b); s += h; }
+            ESP_LOGD("IO16", "%u bytes: %s", (unsigned) bytes.size(), s.c_str());
+  - id: rx17
+    rx_pin: GPIO17
+    baud_rate: 256000
+    debug:
+      direction: RX
+      dummy_receiver: true
+      after:
+        timeout: 20ms
+        bytes: 64
+      sequence:
+        - lambda: |-
+            std::string s;
+            char h[4];
+            for (auto b : bytes) { snprintf(h, sizeof(h), "%02X ", b); s += h; }
+            ESP_LOGD("IO17", "%u bytes: %s", (unsigned) bytes.size(), s.c_str());

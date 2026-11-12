@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Presence</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="map"></canvas>
+
+  <div class="panel center" id="notice" hidden><div class="title" id="notice-title"></div><div class="msg" id="notice-msg"></div></div>
+
+  <div class="panel corner" id="ed-panel" hidden>
+    <div class="title">Room layout</div>
+    <div class="row"><span>Width</span><input type="text" class="len" id="ed-w" spellcheck="false"></div>
+    <div class="row"><span>Depth</span><input type="text" class="len" id="ed-d" spellcheck="false"></div>
+    <div class="row" id="ed-sensor-row" hidden><span>Sensor</span><select id="ed-sensor"></select></div>
+    <div class="msg" id="ed-hint"></div>
+    <div class="actions"><button class="primary" id="ed-save">Save</button><button id="ed-cancel">Cancel</button></div>
+  </div>
+
+  <div class="panel center" id="cal-panel" hidden>
+    <div class="step" id="cal-step"></div>
+    <div class="title" id="cal-title"></div>
+    <div class="count" id="cal-count"></div>
+    <div class="msg" id="cal-msg"></div>
+    <div class="bar"><div id="cal-bar"></div></div>
+    <div class="actions">
+      <button id="cal-retry" hidden>Retry</button>
+      <button id="cal-skip" hidden>Skip</button>
+      <button id="cal-cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<aside>
+  <section>
+    <div class="row"><span class="status"><span class="led" id="led"></span><span id="link">Connecting…</span></span>
+      <select id="room-select" hidden></select></div>
+  </section>
+
+  <section>
+    <h2>Sensors</h2>
+    <div id="sensors"></div>
+  </section>
+
+  <section>
+    <h2>People</h2>
+    <div id="people"></div>
+  </section>
+
+  <section>
+    <h2>Zones · today</h2>
+    <div id="zones"></div>
+    <div class="actions">
+      <button id="add-zone">Add zone</button>
+      <a class="button" id="export" href="/api/visits.csv">Export CSV</a>
+    </div>
+  </section>
+
+  <section>
+    <h2>Room</h2>
+    <div class="row"><input class="name" id="room-name" spellcheck="false"><span class="sub" id="room-size"></span></div>
+    <div class="row"><span class="sub">Occupied today</span><span class="sub" id="room-time"></span></div>
+    <div class="actions">
+      <button id="draw-room">Draw room</button>
+      <button id="walk-room">Walk corners</button>
+      <button id="clear-room" hidden>Clear walls</button>
+      <button id="add-room">Add room</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <div class="row"><span>Heatmap</span><select id="heat"><option value="on">On</option><option value="off">Off</option></select></div>
+    <div class="row"><span>Units</span><select id="units"><option value="metric">Metric</option><option value="imperial">Imperial</option></select></div>
+    <div class="row" id="range-row"><span>View range</span><select id="range"></select></div>
+    <div class="row"><span>Forget still person after</span>
+      <select id="maxhold"><option value="300000">5 min</option><option value="1800000">30 min</option>
+        <option value="7200000">2 h</option><option value="0">Never</option></select></div>
+    <div class="row"><span>Record raw data</span><select id="record"><option value="off">Off</option><option value="on">On</option></select></div>
+    <div class="actions"><button id="reset">Reset room stats</button></div>
+  </section>
+</aside>
+
+<script type="module" src="/web/app.js"></script>
+</body>
+</html>

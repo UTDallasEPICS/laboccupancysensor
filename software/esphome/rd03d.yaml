@@ -1,0 +1,147 @@
+esphome:
+  name: rd03d
+  friendly_name: RD-03D Radar
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+  # One app slot, the rest (2.75 MB) is the raw frame log. Changing this needs a USB flash.
+  partitions: partitions_rawlog.csv
+
+external_components:
+  - source: {type: local, path: components}
+    components: [rawlog]
+
+logger:
+  level: INFO   # keeps the USB stream mostly RD03D lines; DEBUG adds component chatter
+  # Target updates are only printed at VERBOSE in this ESPHome version; switch level and
+  # add `logs: {sensor: VERBOSE}` to watch them over USB (very chatty: ~160 lines/s).
+
+# Wi-Fi is only needed for the clock (SNTP) and for downloading the log; frames are logged
+# whether or not it's connected. If the network is missing, the board opens the "RD03D-Setup"
+# AP, where the captive portal (or Improv over USB) can set another one.
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s   # never reboot over Wi-Fi trouble; logging doesn't need it
+  ap:
+    ssid: RD03D-Setup
+    password: !secret ap_password
+
+captive_portal:
+improv_serial:
+
+api:
+  encryption:
+    key: !secret api_key
+  reboot_timeout: 0s   # no Home Assistant at the lab; don't reboot waiting for one
+
+# No OTA: the partition table has a single app slot. Flash over USB.
+
+time:
+  - platform: sntp
+    id: sntp_time
+
+# Raw frames at ~5/s in a 2.75 MB flash ring. Status: http://<board>/rawlog
+# Download: http://<board>/rawlog.bin, then `npm run rawlog -- <url or file>` in hub/.
+rawlog:
+  id: frame_log
+
+# Live page with every sensor at http://rd03d.local/ (also serves /events as SSE).
+web_server:
+  port: 80
+  version: 3
+  ota: false
+
+uart:
+  id: uart_rd03d
+  rx_pin: GPIO16   # radar TX
+  tx_pin: GPIO17   # radar RX (needed to set tracking_mode)
+  baud_rate: 256000
+  parity: NONE
+  stop_bits: 1
+  # Raw tap for viewer.html: the rd03d driver drops any target whose speed is 0, which is
+  # exactly a person who has stopped moving. Log every frame unfiltered instead:
+  #   RD03R,<x1>,<y1>,<speed1>,<x2>,<y2>,<speed2>,<x3>,<y3>,<speed3>   (mm, mm/s; empty slot = nan)
+  debug:
+    direction: RX
+    after:
+      delimiter: [0x55, 0xCC]
+    sequence:
+      - lambda: |-
+          if (bytes.size() < 30) return;
+          const uint8_t *f = bytes.data() + bytes.size() - 30;
+          if (f[0] != 0xAA || f[1] != 0xFF || f[2] != 0x03 || f[3] != 0x00) return;
+          // RD-03D sign convention: MSB set = positive, clear = negative.
+          auto dec = [](uint8_t lo, uint8_t hi) -> int {
+            int v = ((hi & 0x7F) << 8) | lo;
+            return (hi & 0x80) ? v : -v;
+          };
+          char out[112];
+          int n = snprintf(out, sizeof(out), "RD03R");
+          int16_t xys[9];
+          uint8_t count = 0;
+          for (int i = 0; i < 3; i++) {
+            const uint8_t *t = f + 4 + i * 8;
+            int x = dec(t[0], t[1]), y = dec(t[2], t[3]), s = dec(t[4], t[5]) * 10;  // speed cm/s -> mm/s
+            if (x == 0 && y == 0) {
+              n += snprintf(out + n, sizeof(out) - n, ",nan,nan,nan");
+            } else {
+              n += snprintf(out + n, sizeof(out) - n, ",%d,%d,%d", x, y, s);
+              xys[count * 3] = x; xys[count * 3 + 1] = y; xys[count * 3 + 2] = s;
+              count++;
+            }
+          }
+          ESP_LOGI("raw", "%s", out);
+          id(frame_log).add_frame(count, xys);
+
+rd03d:
+  id: radar
+  uart_id: uart_rd03d
+  tracking_mode: multi
+  throttle: 100ms
+
+binary_sensor:
+  - platform: rd03d
+    rd03d_id: radar
+    target:
+      name: Presence
+    target_1:
+      name: Target 1 Presence
+    target_2:
+      name: Target 2 Presence
+    target_3:
+      name: Target 3 Presence
+
+sensor:
+  - platform: rd03d
+    rd03d_id: radar
+    target_count:
+      name: Target Count
+      id: tcount
+    target_1:
+      x: {name: Target 1 X, id: t1x}
+      y: {name: Target 1 Y, id: t1y}
+      speed: {name: Target 1 Speed, id: t1s}
+      distance: {name: Target 1 Distance}
+      angle: {name: Target 1 Angle}
+    target_2:
+      x: {name: Target 2 X, id: t2x}
+      y: {name: Target 2 Y, id: t2y}
+      speed: {name: Target 2 Speed, id: t2s}
+      distance: {name: Target 2 Distance}
+      angle: {name: Target 2 Angle}
+    target_3:
+      x: {name: Target 3 X, id: t3x}
+      y: {name: Target 3 Y, id: t3y}
+      speed: {name: Target 3 Speed, id: t3s}
+      distance: {name: Target 3 Distance}
+      angle: {name: Target 3 Angle}
+
+# Identify this board to the hub, which keys sensors by MAC so it doesn't matter which USB port or
+# network address a board arrives on.
+interval:
+  - interval: 2s
+    then:
+      - lambda: 'ESP_LOGI("id", "RDID,%s,rd03d", get_mac_address().c_str());'

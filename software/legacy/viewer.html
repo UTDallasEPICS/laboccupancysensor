@@ -1,0 +1,901 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room Presence</title>
+<style>
+  :root {
+    --bg: #fafafa; --surface: #ffffff; --ink: #111317; --muted: #70757f; --line: #e3e5e9;
+    --wall: #111317; --accent: #0a66ff; --heat: 10, 102, 255;
+    --door: #d97706; --ok: #16a34a; --bad: #dc2626;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0b0c0e; --surface: #111215; --ink: #eceef1; --muted: #8a8f99; --line: #23262c;
+      --wall: #d7dae0; --accent: #4c8dff; --heat: 76, 141, 255;
+      --door: #f59e0b; --ok: #22c55e; --bad: #ef4444;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    font-variant-numeric: tabular-nums;
+    display: grid; grid-template-columns: 1fr 300px; height: 100vh;
+  }
+  @media (max-width: 820px) { body { grid-template-columns: 1fr; height: auto; } #stage { height: 70vh; } }
+  #stage { position: relative; border-right: 1px solid var(--line); }
+  #stage.drawing { cursor: crosshair; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+  .panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+           background: var(--surface); border: 1px solid var(--line); padding: 20px 22px; min-width: 300px; }
+  .panel[hidden] { display: none; }
+  .panel .step { color: var(--muted); }
+  .panel .title { font-size: 17px; font-weight: 600; margin: 2px 0 12px; }
+  .panel .count { font-size: 44px; font-weight: 300; line-height: 1; }
+  .panel .msg { color: var(--muted); margin-top: 10px; min-height: 1.45em; }
+  .bar { height: 2px; background: var(--line); margin-top: 14px; }
+  .bar > div { height: 100%; width: 0; background: var(--ink); }
+
+  aside { display: flex; flex-direction: column; overflow-y: auto; background: var(--surface); }
+  section { padding: 14px 18px; border-bottom: 1px solid var(--line); }
+  h2 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 3px 0; }
+  .row .sub { color: var(--muted); }
+  .empty { color: var(--muted); }
+  .status { display: flex; align-items: center; gap: 8px; }
+  .led { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .led.ok { background: var(--ok); } .led.bad { background: var(--bad); }
+
+  button { font: inherit; color: var(--ink); background: none; border: 1px solid var(--line); padding: 5px 10px; cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+  button.on { border-color: var(--ink); }
+  button.link { border: 0; padding: 0; color: var(--muted); }
+  button.link:hover { color: var(--ink); }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  input.name { font: inherit; color: var(--ink); background: none; border: 0; border-bottom: 1px solid transparent; padding: 0; width: 120px; }
+  input.name:focus { outline: none; border-bottom-color: var(--muted); }
+  select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); padding: 2px 4px; }
+  .zone-door { color: var(--door); }
+  .edpanel { position: absolute; top: 16px; left: 16px; width: 270px; background: var(--surface); border: 1px solid var(--line); padding: 14px 16px; }
+  .edpanel .title { font-weight: 600; margin-bottom: 8px; }
+  .edpanel .msg { color: var(--muted); margin-top: 8px; min-height: 2.9em; }
+  input.len { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); padding: 2px 6px; width: 96px; text-align: right; }
+  input[type=number] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); padding: 2px 4px; width: 64px; text-align: right; }
+  .zrow { display: grid; grid-template-columns: 1fr auto auto auto; gap: 10px; align-items: baseline; padding: 3px 0; }
+  .zrow input.name { width: 100%; }
+  .on-dot { color: var(--ok); font-size: 8px; vertical-align: 2px; }
+  button.link.zone-door { color: var(--door); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="map"></canvas>
+
+  <div class="panel" id="connect-panel">
+    <div class="title">Room Presence</div>
+    <div class="msg" id="connect-msg">Connect the radar's ESP32 over USB.</div>
+    <div class="actions"><button class="primary" id="connect">Connect</button></div>
+  </div>
+
+  <div class="edpanel" id="ed-panel" hidden>
+    <div class="title">Draw room</div>
+    <div class="row"><span>Width</span><input type="text" class="len" id="ed-w" spellcheck="false"></div>
+    <div class="row"><span>Depth</span><input type="text" class="len" id="ed-d" spellcheck="false"></div>
+    <div class="msg" id="ed-hint"></div>
+    <div class="actions"><button class="primary" id="ed-save">Save</button><button id="ed-cancel">Cancel</button></div>
+  </div>
+
+  <div class="panel" id="cal-panel" hidden>
+    <div class="step" id="cal-step"></div>
+    <div class="title" id="cal-title"></div>
+    <div class="count" id="cal-count"></div>
+    <div class="msg" id="cal-msg"></div>
+    <div class="bar"><div id="cal-bar"></div></div>
+    <div class="actions">
+      <button id="cal-retry" hidden>Retry</button>
+      <button id="cal-skip" hidden>Skip</button>
+      <button id="cal-cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<aside>
+  <section>
+    <div class="row"><span class="status"><span class="led" id="led"></span><span id="link">Not connected</span></span>
+      <span class="sub" id="rate"></span></div>
+  </section>
+
+  <section>
+    <h2>People</h2>
+    <div id="people"><div class="empty">None</div></div>
+  </section>
+
+  <section>
+    <h2>Zones · today</h2>
+    <div id="zones"><div class="empty">None</div></div>
+    <div class="actions">
+      <button id="add-zone">Add zone</button>
+      <button id="export">Export CSV</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Room</h2>
+    <div class="row"><span id="room-info" class="sub">Not mapped</span></div>
+    <div class="actions">
+      <button id="draw-room">Draw room</button>
+      <button id="map-room">Walk corners</button>
+      <button id="clear-room" hidden>Clear</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <div class="row"><span>Heatmap</span><select id="heat"><option value="on">On</option><option value="off">Off</option></select></div>
+    <div class="row"><span>Forget still person after</span>
+      <select id="maxhold"><option value="300000">5 min</option><option value="1800000">30 min</option>
+        <option value="7200000">2 h</option><option value="0">Never</option></select></div>
+    <div class="row"><span>Units</span><select id="units"><option value="metric">Metric</option><option value="imperial">Imperial</option></select></div>
+    <div class="row" id="range-row"><span>Range</span>
+      <select id="range"><option value="3000">3 m</option><option value="4000">4 m</option>
+        <option value="6000">6 m</option><option value="8000">8 m</option></select></div>
+    <div class="actions">
+      <button id="reset">Reset stats</button>
+      <button id="disconnect" hidden>Disconnect</button>
+    </div>
+  </section>
+</aside>
+
+<script>
+"use strict";
+
+// ==TRACKER-BEGIN== (pure logic, no DOM; unit-tested from node)
+// RD-03D reports speed in cm/s; ±248 and ±256 are "no Doppler" sentinels (×10 here, mm/s).
+const SENTINELS = new Set([2480, 2560]);
+const isMoving = (speed) => Number.isFinite(speed) && speed !== 0 && !SENTINELS.has(Math.abs(speed));
+
+// RD03R,x1,y1,s1,x2,y2,s2,x3,y3,s3 (raw, preferred) or RD03D,count,x1,y1,s1,... (older filtered stream)
+function parseLine(line) {
+  let i = line.indexOf("RD03R,"), off = 0;
+  if (i < 0) { i = line.indexOf("RD03D,"); off = 1; }
+  if (i < 0) return null;
+  const f = line.slice(i + 6).trim().split(",").map((v) => (v === "nan" ? NaN : Number(v)));
+  if (f.length < off + 9) return null;
+  const dets = [];
+  for (let s = 0; s < 3; s++) {
+    const [x, y, speed] = f.slice(off + s * 3, off + 3 + s * 3);
+    if (Number.isFinite(x) && Number.isFinite(y) && !(x === 0 && y === 0)) dets.push({ x, y, speed });
+  }
+  return dets;
+}
+
+const TRACKER_DEFAULTS = {
+  gateMm: 900,          // a detection this close to a known person is that person
+  birthGateMm: 600,     // tighter gate while a new person is being confirmed
+  birthHits: 3,         // moving detections (~0.3 s) before a new person is shown
+  mergeMm: 450,         // closer than this = the radar seeing one person twice
+  mergeMs: 1500,
+  exitGraceMs: 2500,    // lost at an exit for this long = left
+  maxHoldMs: 1800000,   // forget a never-seen-again still person (0 = never)
+};
+
+class Tracker {
+  constructor(opts = {}) { this.o = { ...TRACKER_DEFAULTS, ...opts }; this.tracks = []; this.nextId = 0; }
+
+  // dets: [{x, y, speed}] mm, mm/s. isExit(x, y): is this spot a way out. Returns enter/leave events.
+  step(dets, now, isExit) {
+    const o = this.o, events = [], pairs = [];
+    this.tracks.forEach((t, ti) => dets.forEach((d, di) => {
+      const dist = Math.hypot(d.x - t.x, d.y - t.y);
+      if (dist <= (t.confirmed ? o.gateMm : o.birthGateMm)) pairs.push([dist, ti, di]);
+    }));
+    pairs.sort((a, b) => a[0] - b[0]);
+    const usedT = new Set(), usedD = new Set();
+    for (const [, ti, di] of pairs) {
+      if (usedT.has(ti) || usedD.has(di)) continue;
+      usedT.add(ti); usedD.add(di);
+      this._update(this.tracks[ti], dets[di], now, events);
+    }
+
+    const survivors = [];
+    this.tracks.forEach((t, ti) => {
+      if (usedT.has(ti)) { survivors.push(t); return; }
+      t.detected = false;
+      if (!t.confirmed) { if (++t.misses <= 2) survivors.push(t); return; }
+      const lostFor = now - t.lastSeen;
+      if (lostFor >= o.exitGraceMs && isExit(t.x, t.y)) { events.push({ type: "leave", track: t, reason: "exit" }); return; }
+      if (o.maxHoldMs > 0 && lostFor >= o.maxHoldMs) { events.push({ type: "leave", track: t, reason: "timeout" }); return; }
+      survivors.push(t);
+    });
+
+    // Only a moving detection starts a person (static reflections never move); one right next to a
+    // known person is that person seen twice.
+    dets.forEach((d, di) => {
+      if (usedD.has(di) || !isMoving(d.speed)) return;
+      if (survivors.some((t) => t.confirmed && Math.hypot(d.x - t.x, d.y - t.y) < o.mergeMm)) return;
+      survivors.push({ id: this.nextId++, x: d.x, y: d.y, speed: d.speed, confirmed: false, hits: 1, misses: 0,
+                       born: now, lastSeen: now, lastMoving: now, detected: true, closeSince: null });
+    });
+    this.tracks = survivors;
+    this._mergeDuplicates(now, events);
+    return events;
+  }
+
+  _update(t, d, now, events) {
+    const moving = isMoving(d.speed), k = moving ? 0.6 : 0.3;
+    t.x += (d.x - t.x) * k; t.y += (d.y - t.y) * k;
+    t.speed = d.speed; t.lastSeen = now; t.detected = true; t.misses = 0;
+    if (moving) t.lastMoving = now;
+    if (!t.confirmed && moving && ++t.hits >= this.o.birthHits) {
+      t.confirmed = true; t.born = now;
+      events.push({ type: "enter", track: t });
+    }
+  }
+
+  _mergeDuplicates(now, events) {
+    const conf = this.tracks.filter((t) => t.confirmed), drop = new Set();
+    for (let i = 0; i < conf.length; i++) for (let j = i + 1; j < conf.length; j++) {
+      const a = conf[i], b = conf[j], young = a.born <= b.born ? b : a;
+      if (Math.hypot(a.x - b.x, a.y - b.y) >= this.o.mergeMm) { young.closeSince = null; continue; }
+      young.closeSince ??= now;
+      if (now - young.closeSince >= this.o.mergeMs) drop.add(young);
+    }
+    for (const t of drop) events.push({ type: "leave", track: t, reason: "duplicate" });
+    if (drop.size) this.tracks = this.tracks.filter((t) => !drop.has(t));
+  }
+
+  get people() { return this.tracks.filter((t) => t.confirmed); }
+}
+
+const stateOf = (t) => (!t.detected ? "unseen" : isMoving(t.speed) ? "moving" : "still");
+const letter = (t) => String.fromCharCode(65 + (t.id % 26));
+
+// Geometry helpers (polygons are [{x, y}] in radar mm)
+function inPolygon(poly, x, y) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+function distToPolygon(poly, x, y) {
+  let best = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j], b = poly[i], dx = b.x - a.x, dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy)));
+  }
+  return best;
+}
+// Room from captured corners: 1 far-left, 2 far-right, 3 near-right, 4 near-left. A skipped near corner
+// is on the radar's own wall: the line through the radar parallel to the far wall.
+function roomFromCorners(c) {
+  if (!c[0] || !c[1]) return null;
+  const len = Math.hypot(c[1].x - c[0].x, c[1].y - c[0].y);
+  if (len < 1000) return null;
+  const u = { x: (c[1].x - c[0].x) / len, y: (c[1].y - c[0].y) / len };
+  const onRadarWall = (p) => { const k = u.x * p.x + u.y * p.y; return { x: u.x * k, y: u.y * k }; };
+  return [c[0], c[1], c[2] ?? onRadarWall(c[1]), c[3] ?? onRadarWall(c[0])];
+}
+// Robust centre of a capture: median, then median again of the points within 1 m of it.
+function captureCentre(points) {
+  if (points.length < 8) return null;
+  const med = (a) => { const s = [...a].sort((p, q) => p - q); return s[s.length >> 1]; };
+  const m = { x: med(points.map((p) => p.x)), y: med(points.map((p) => p.y)) };
+  const near = points.filter((p) => Math.hypot(p.x - m.x, p.y - m.y) < 1000);
+  return near.length >= 8 ? { x: med(near.map((p) => p.x)), y: med(near.map((p) => p.y)) } : null;
+}
+// Manual room: plan coordinates (mm, y up); the radar sits at plan {x, y} facing angle phi (the direction
+// of its +y). Radar frame: y = forward, x = to the radar's right.
+function planToRadar(p, radar) {
+  const fx = Math.cos(radar.phi), fy = Math.sin(radar.phi), dx = p.x - radar.x, dy = p.y - radar.y;
+  return { x: dx * fy - dy * fx, y: dx * fx + dy * fy };
+}
+// Inverse, for editing an existing room: far wall (corner 0 -> 1) along +x, shifted to positive coordinates.
+function planFromRoom(room) {
+  const th = Math.atan2(room[1].y - room[0].y, room[1].x - room[0].x), c = Math.cos(th), s = Math.sin(th);
+  const rot = (p) => ({ x: c * p.x + s * p.y, y: -s * p.x + c * p.y });
+  const pts = room.map(rot), r = rot({ x: 0, y: 0 }), f = rot({ x: 0, y: 1 });
+  const mx = Math.min(r.x, ...pts.map((p) => p.x)), my = Math.min(r.y, ...pts.map((p) => p.y));
+  return { corners: pts.map((p) => ({ x: p.x - mx, y: p.y - my })), radar: { x: r.x - mx, y: r.y - my, phi: Math.atan2(f.y, f.x) } };
+}
+// Nearest point on the walls, with the wall's normal pointing into the room.
+function nearestWall(poly, p) {
+  let best = null;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (L * L)));
+    const q = { x: a.x + t * dx, y: a.y + t * dy }, d = Math.hypot(p.x - q.x, p.y - q.y);
+    if (!best || d < best.d) best = { q, d, nx: -dy / L, ny: dx / L };
+  }
+  const cx = poly.reduce((s, v) => s + v.x, 0) / poly.length, cy = poly.reduce((s, v) => s + v.y, 0) / poly.length;
+  if ((cx - best.q.x) * best.nx + (cy - best.q.y) * best.ny < 0) { best.nx = -best.nx; best.ny = -best.ny; }
+  return best;
+}
+// Lengths in mm. Accepts 3.8, 3.8m, 380cm, 3800mm, 12.5, 12', 12'6", 12' 6, 12ft 6in, 150in.
+// A bare number is in the current unit (metres or feet).
+const MM_PER_FT = 304.8, MM_PER_IN = 25.4;
+function parseLen(str, imperial) {
+  const t = String(str).trim().toLowerCase().replace(/\s+/g, " ");
+  if (!t) return NaN;
+  const num = "(\\d+(?:\\.\\d+)?|\\.\\d+)";
+  let m;
+  if ((m = t.match(new RegExp(`^${num} ?(m|cm|mm)$`)))) return Number(m[1]) * { m: 1000, cm: 10, mm: 1 }[m[2]];
+  if ((m = t.match(new RegExp(`^${num} ?(?:'|ft|feet|foot)(?: ?${num} ?(?:"|''|in|inch|inches)?)?$`))))
+    return Number(m[1]) * MM_PER_FT + (m[2] ? Number(m[2]) * MM_PER_IN : 0);
+  if ((m = t.match(new RegExp(`^${num} ?(?:"|in|inch|inches)$`)))) return Number(m[1]) * MM_PER_IN;
+  if ((m = t.match(new RegExp(`^${num}$`)))) return Number(m[1]) * (imperial ? MM_PER_FT : 1000);
+  return NaN;
+}
+function fmtLen(mm, imperial, metricDigits = 2) {
+  if (!imperial) return (mm / 1000).toFixed(metricDigits) + " m";
+  let ft = Math.floor(mm / MM_PER_FT), inch = Math.round((mm - ft * MM_PER_FT) / MM_PER_IN);
+  if (inch === 12) { ft++; inch = 0; }
+  return `${ft}' ${inch}"`;
+}
+// ==TRACKER-END==
+
+const FOV_DEG = 60, RADAR_MAX_MM = 8000;
+const $ = (id) => document.getElementById(id);
+const imperial = () => $("units").value === "imperial";
+// Grid / scale-bar step: 1 m, or 1 ft (5 ft when 1 ft would be too dense).
+const gridStepMm = (pxPerMm) => !imperial() ? 1000 : pxPerMm * MM_PER_FT >= 14 ? MM_PER_FT : 5 * MM_PER_FT;
+const DEMO = new URLSearchParams(location.search).has("demo");
+const NS = DEMO ? "rd03d.demo." : "rd03d.";
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(NS + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch {} },
+};
+
+// ---- Persistent state ----
+let room = store.get("room", null);                       // polygon [{x,y}] ×4, radar mm
+let zones = store.get("zones", []).map((z) => z.poly ? z : {   // migrate older rectangle zones
+  id: z.id, name: z.name, door: z.door,
+  poly: [{ x: z.x0, y: z.y0 }, { x: z.x1, y: z.y0 }, { x: z.x1, y: z.y1 }, { x: z.x0, y: z.y1 }] });
+let zoneTime = store.get("zoneTime", {});                 // {YYYY-MM-DD: {zoneId: ms}}
+let visits = store.get("visits", []);                     // {person, zone, start, end}
+const HEAT_CELL = 200, HEAT_W = (2 * RADAR_MAX_MM) / HEAT_CELL, HEAT_H = RADAR_MAX_MM / HEAT_CELL;
+const heat = new Float32Array(HEAT_W * HEAT_H);
+(store.get("heat", []) || []).forEach(([i, v]) => { if (i >= 0 && i < heat.length) heat[i] = v; });
+const dayKey = () => new Date().toLocaleDateString("en-CA");
+
+function save() {
+  const sparse = [];
+  heat.forEach((v, i) => { if (v > 0) sparse.push([i, Math.round(v)]); });
+  store.set("heat", sparse); store.set("room", room); store.set("zones", zones);
+  store.set("zoneTime", zoneTime); store.set("visits", visits.slice(-5000));
+}
+setInterval(save, 5000);
+addEventListener("beforeunload", save);
+
+for (const [id, def] of [["heat", "on"], ["maxhold", "1800000"], ["range", "6000"], ["units", "metric"]]) {
+  $(id).value = store.get("opt." + id, def);
+  $(id).addEventListener("change", () => { store.set("opt." + id, $(id).value); tracker.o.maxHoldMs = Number($("maxhold").value); });
+}
+
+// ---- Tracking + time accounting ----
+const tracker = new Tracker({ maxHoldMs: Number($("maxhold").value) });
+const openVisits = new Map();                             // trackId -> Map(zoneId -> start)
+const exitByFov = (x, y) => Math.abs((Math.atan2(x, y) * 180) / Math.PI) > FOV_DEG - 10 || Math.hypot(x, y) > RADAR_MAX_MM - 700;
+const isExit = (x, y) => zones.some((z) => z.door && inPolygon(z.poly, x, y)) || (room ? !inPolygon(room, x, y) : exitByFov(x, y));
+const inRoomish = (d) => !room || inPolygon(room, d.x, d.y) || distToPolygon(room, d.x, d.y) < 400;
+
+function closeVisits(track, now, onlyZone) {
+  const open = openVisits.get(track.id);
+  if (!open) return;
+  for (const [zid, start] of open) {
+    if (onlyZone !== undefined && zid !== onlyZone) continue;
+    const z = zones.find((q) => q.id === zid);
+    if (z && now - start >= 3000) visits.push({ person: letter(track), zone: z.name, start, end: now });
+    open.delete(zid);
+  }
+}
+
+let lastFrameAt = 0, frameTimes = [];
+function onFrame(dets, now) {
+  lastFrameAt = now;
+  frameTimes.push(now);
+  while (frameTimes.length && now - frameTimes[0] > 2000) frameTimes.shift();
+  if (cal) cal.feed(dets, now);
+  for (const ev of tracker.step(dets.filter(inRoomish), now, isExit)) {
+    if (ev.type === "leave") { closeVisits(ev.track, now); openVisits.delete(ev.track.id); }
+  }
+}
+
+let lastTick = Date.now();
+setInterval(() => {                                      // clock-driven, so unseen-but-present people keep accruing
+  const now = Date.now(), dt = Math.min(now - lastTick, 2000);
+  lastTick = now;
+  if (cal) return;
+  const day = (zoneTime[dayKey()] ??= {}), occupied = new Set();
+  for (const t of tracker.people) {
+    const cx = Math.floor((t.x + RADAR_MAX_MM) / HEAT_CELL), cy = Math.floor(t.y / HEAT_CELL);
+    if (cx >= 0 && cx < HEAT_W && cy >= 0 && cy < HEAT_H) heat[cy * HEAT_W + cx] += dt;
+    const open = openVisits.get(t.id) ?? new Map();
+    openVisits.set(t.id, open);
+    for (const z of zones) {
+      if (z.door) continue;
+      if (inPolygon(z.poly, t.x, t.y)) { occupied.add(z.id); if (!open.has(z.id)) open.set(z.id, now); }
+      else if (open.has(z.id)) closeVisits(t, now, z.id);
+    }
+  }
+  for (const zid of occupied) day[zid] = (day[zid] ?? 0) + dt;
+}, 250);
+
+// ---- Room mapping ----
+const CAL_STEPS = [
+  { title: "Corner 1", where: "far left", required: true },
+  { title: "Corner 2", where: "far right", required: true },
+  { title: "Corner 3", where: "near right — skip if it's on the radar's wall" },
+  { title: "Corner 4", where: "near left — skip if it's on the radar's wall" },
+  { title: "Doorway", where: "skip if there's no door in view" },
+];
+const GO_MS = 6000, HOLD_MS = 5000;
+let cal = null;
+
+function startCalibration() {
+  cal = { step: 0, phase: "go", until: Date.now() + GO_MS, points: [], result: [],
+    feed(dets) {
+      if (this.phase !== "hold" || !dets.length) return;
+      // Prefer the detection nearest to what we've collected so far (ignores other people / reflections).
+      let pick = dets[0];
+      if (this.points.length) {
+        const c = this.points[this.points.length - 1];
+        pick = dets.reduce((b, d) => (Math.hypot(d.x - c.x, d.y - c.y) < Math.hypot(b.x - c.x, b.y - c.y) ? d : b));
+      }
+      this.points.push({ x: pick.x, y: pick.y });
+    } };
+  $("cal-panel").hidden = false;
+  calRender();
+}
+function calNext(captured) {
+  cal.result[cal.step] = captured ?? null;
+  cal.step++;
+  if (cal.step >= CAL_STEPS.length) return calFinish();
+  Object.assign(cal, { phase: "go", until: Date.now() + GO_MS, points: [], msg: "" });
+}
+function calFinish() {
+  const poly = roomFromCorners(cal.result.slice(0, 4));
+  if (!poly) { cal.step = 0; cal.result = []; cal.phase = "failed"; cal.msg = "Corners 1 and 2 must be at least 1 m apart."; return; }
+  room = poly;
+  const door = cal.result[4];
+  if (door) {
+    zones = zones.filter((z) => !(z.door && z.name === "Door"));
+    const h = 600;
+    zones.push({ id: Date.now(), name: "Door", door: true,
+      poly: [{ x: door.x - h, y: door.y - h }, { x: door.x + h, y: door.y - h }, { x: door.x + h, y: door.y + h }, { x: door.x - h, y: door.y + h }] });
+  }
+  cal = null;
+  $("cal-panel").hidden = true;
+  save();
+}
+function calTick() {
+  if (!cal || cal.phase === "failed" || cal.phase === "done") return;
+  const now = Date.now();
+  if (now < cal.until) return;
+  if (cal.phase === "go") { Object.assign(cal, { phase: "hold", until: now + HOLD_MS, points: [] }); return; }
+  const c = captureCentre(cal.points);
+  if (c) {
+    cal.phase = "done"; cal.msg = `${(Math.hypot(c.x, c.y) / 1000).toFixed(2)} m from radar`;
+    setTimeout(() => { if (cal && cal.phase === "done") calNext(c); }, 900);
+  } else { cal.phase = "failed"; cal.msg = "Not detected. Shift around a bit while standing there."; }
+}
+function calRender() {
+  if (!cal) return;
+  const s = CAL_STEPS[cal.step], now = Date.now(), left = Math.max(0, cal.until - now);
+  $("cal-step").textContent = `Step ${cal.step + 1} of ${CAL_STEPS.length}`;
+  $("cal-title").textContent = `${s.title} — ${s.where}`;
+  $("cal-count").textContent = cal.phase === "go" || cal.phase === "hold" ? Math.ceil(left / 1000) : cal.phase === "done" ? "✓" : "–";
+  $("cal-msg").textContent = cal.phase === "go" ? "Walk there" : cal.phase === "hold" ? `Stay, shifting slightly · ${cal.points.length} samples` : cal.msg ?? "";
+  $("cal-bar").style.width = (cal.phase === "go" || cal.phase === "hold" ? 100 * (1 - left / (cal.phase === "go" ? GO_MS : HOLD_MS)) : 100) + "%";
+  $("cal-retry").hidden = cal.phase !== "failed";
+  $("cal-skip").hidden = !(cal.phase === "failed" || cal.phase === "go") || !!s.required;
+}
+setInterval(() => { calTick(); calRender(); }, 100);
+$("map-room").onclick = () => { if (!ed) startCalibration(); };
+$("cal-retry").onclick = () => Object.assign(cal, { phase: "go", until: Date.now() + GO_MS, points: [], msg: "" });
+$("cal-skip").onclick = () => calNext(null);
+$("cal-cancel").onclick = () => { cal = null; $("cal-panel").hidden = true; };
+$("clear-room").onclick = () => { if (confirm("Clear the room map?")) { room = null; save(); } };
+
+// ---- Manual room editor ----
+// stage: "place" (click radar position) -> "aim" (click facing direction) -> "adjust" (drag handles)
+let ed = null;
+const SNAP_MM = 400, AIM_MM = 700;
+const rectRoom = (w, d) => [{ x: 0, y: d }, { x: w, y: d }, { x: w, y: 0 }, { x: 0, y: 0 }];
+function openEditor() {
+  if (cal) return;
+  ed = room ? { ...planFromRoom(room), stage: "adjust" } : { corners: rectRoom(4000, 3500), radar: null, stage: "place" };
+  ed.drag = null; ed.hover = null;
+  drawing = false; $("add-zone").classList.remove("on"); $("stage").classList.remove("drawing");
+  $("ed-panel").hidden = false;
+  edSyncInputs();
+}
+function edSyncInputs() {
+  const c = ed.corners;
+  $("ed-w").value = fmtLen(Math.hypot(c[1].x - c[0].x, c[1].y - c[0].y), imperial());
+  $("ed-d").value = fmtLen(Math.hypot(c[2].x - c[1].x, c[2].y - c[1].y), imperial());
+}
+function edResize() {
+  const c = ed.corners;
+  const pw = parseLen($("ed-w").value, imperial()), pd = parseLen($("ed-d").value, imperial());
+  const clamp = (v, cur) => (Number.isFinite(v) ? Math.max(1000, Math.min(20000, v)) : cur);
+  const w = clamp(pw, Math.hypot(c[1].x - c[0].x, c[1].y - c[0].y)), d = clamp(pd, Math.hypot(c[2].x - c[1].x, c[2].y - c[1].y));
+  const ow = Math.hypot(c[1].x - c[0].x, c[1].y - c[0].y), od = Math.hypot(c[2].x - c[1].x, c[2].y - c[1].y);
+  if (ed.radar) { ed.radar.x *= w / (ow || w); ed.radar.y *= d / (od || d); }
+  ed.corners = rectRoom(w, d);
+  edSyncInputs();
+}
+$("ed-w").addEventListener("change", edResize);
+function labelRange() { for (const o of $("range").options) o.textContent = imperial() ? Math.round(o.value / MM_PER_FT) + " ft" : o.value / 1000 + " m"; }
+$("units").addEventListener("change", () => { labelRange(); if (ed) edSyncInputs(); });
+labelRange();
+$("ed-d").addEventListener("change", edResize);
+$("draw-room").onclick = openEditor;
+$("ed-cancel").onclick = () => { ed = null; $("ed-panel").hidden = true; };
+$("ed-save").onclick = () => {
+  if (!ed.radar || ed.stage !== "adjust") return;
+  room = ed.corners.map((p) => planToRadar(p, ed.radar));
+  ed = null; $("ed-panel").hidden = true;
+  save();
+};
+function edView(w, h) {
+  const pts = ed.corners.concat(ed.radar ? [ed.radar] : []);
+  const minX = Math.min(...pts.map((p) => p.x)), maxX = Math.max(...pts.map((p) => p.x));
+  const minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));
+  const L = 300, R = 80, TB = 70;
+  const s = Math.min((w - L - R) / (maxX - minX || 1), (h - 2 * TB) / (maxY - minY || 1));
+  ed.V = { s, ox: L + (w - L - R) / 2 - (s * (minX + maxX)) / 2, oy: h / 2 + (s * (minY + maxY)) / 2 };
+}
+const edS = (p) => [ed.V.ox + ed.V.s * p.x, ed.V.oy - ed.V.s * p.y];
+const edP = ([sx, sy]) => ({ x: (sx - ed.V.ox) / ed.V.s, y: (ed.V.oy - sy) / ed.V.s });
+function edRadarAt(p) {          // snap to the nearest wall if close, facing into the room
+  const wall = nearestWall(ed.corners, p);
+  if (wall.d <= SNAP_MM) return { x: wall.q.x, y: wall.q.y, phi: Math.atan2(wall.ny, wall.nx) };
+  const cx = ed.corners.reduce((s, v) => s + v.x, 0) / 4, cy = ed.corners.reduce((s, v) => s + v.y, 0) / 4;
+  return { x: p.x, y: p.y, phi: Math.atan2(cy - p.y, cx - p.x) };
+}
+const edAimPt = () => ({ x: ed.radar.x + AIM_MM * Math.cos(ed.radar.phi), y: ed.radar.y + AIM_MM * Math.sin(ed.radar.phi) });
+const near = (a, b, px = 10) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= px;
+function edDown(pt) {
+  const i = ed.corners.findIndex((c) => near(edS(c), pt));
+  if (i >= 0) { ed.drag = { kind: "corner", i }; return; }
+  if (ed.radar && ed.stage === "adjust") {
+    if (near(edS(edAimPt()), pt)) { ed.drag = { kind: "aim" }; return; }
+    if (near(edS(ed.radar), pt, 12)) { ed.drag = { kind: "radar" }; return; }
+  }
+  const p = edP(pt);
+  if (ed.stage === "place") { ed.radar = edRadarAt(p); ed.stage = "aim"; }
+  else if (ed.stage === "aim") { ed.radar.phi = Math.atan2(p.y - ed.radar.y, p.x - ed.radar.x); ed.stage = "adjust"; }
+}
+function edMove(pt) {
+  const p = edP(pt), q = imperial() ? MM_PER_IN * 3 : 50, snap = (v) => Math.round(v / q) * q;   // 3 in or 5 cm
+  ed.hover = p;
+  if (ed.drag?.kind === "corner") { ed.corners[ed.drag.i] = { x: snap(p.x), y: snap(p.y) }; edSyncInputs(); }
+  else if (ed.drag?.kind === "radar") { const r = edRadarAt(p); ed.radar.x = r.x; ed.radar.y = r.y; }
+  else if (ed.drag?.kind === "aim" || (ed.stage === "aim" && ed.radar)) ed.radar.phi = Math.atan2(p.y - ed.radar.y, p.x - ed.radar.x);
+}
+function edHint() {
+  return ed.stage === "place" ? "Click where the radar is. It snaps to the nearest wall."
+    : ed.stage === "aim" ? "Click the direction the radar faces."
+    : "Drag corners, the radar, or its direction handle to adjust.";
+}
+function drawEditor(w, h) {
+  edView(w, h);
+  const css2 = css, line = (a, b) => { ctx.beginPath(); ctx.moveTo(...edS(a)); ctx.lineTo(...edS(b)); ctx.stroke(); };
+  const poly = (pts) => { ctx.beginPath(); pts.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](...edS(p))); ctx.closePath(); };
+  const xs = ed.corners.map((p) => p.x), ys = ed.corners.map((p) => p.y);
+  drawGrid(w, h, ...edS({ x: 0, y: 0 }), ed.V.s * gridStepMm(ed.V.s));
+  poly(ed.corners); ctx.strokeStyle = css2("--wall"); ctx.lineWidth = 2; ctx.stroke();
+  // Wall lengths
+  ctx.fillStyle = css2("--muted"); ctx.font = "11px -apple-system, sans-serif"; ctx.textAlign = "center";
+  const cx = xs.reduce((a, b) => a + b, 0) / 4, cy = ys.reduce((a, b) => a + b, 0) / 4;
+  ed.corners.forEach((a, i) => {
+    const b = ed.corners[(i + 1) % 4], m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const out = Math.hypot(m.x - cx, m.y - cy) || 1;
+    const [sx, sy] = edS({ x: m.x + ((m.x - cx) / out) * 30 / ed.V.s, y: m.y + ((m.y - cy) / out) * 18 / ed.V.s });
+    ctx.fillText(fmtLen(Math.hypot(b.x - a.x, b.y - a.y), imperial()), sx, sy + 4);
+  });
+  ctx.textAlign = "start";
+  // Corner handles
+  ctx.fillStyle = css2("--ink");
+  for (const c of ed.corners) { const [x, y] = edS(c); ctx.fillRect(x - 4, y - 4, 8, 8); }
+  // Radar (or a ghost while placing)
+  const r = ed.radar ?? (ed.stage === "place" && ed.hover ? edRadarAt(ed.hover) : null);
+  if (r) {
+    const [x, y] = edS(r);
+    ctx.globalAlpha = ed.radar ? 1 : 0.4;
+    radarMarker(x, y, -r.phi, css2("--accent"));   // screen y is flipped
+    if (ed.radar) {
+      const a = edS(edAimPt());
+      ctx.strokeStyle = css2("--accent"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(...a); ctx.stroke();
+      ctx.beginPath(); ctx.arc(a[0], a[1], 5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  $("ed-hint").textContent = edHint();
+  $("ed-save").disabled = ed.stage !== "adjust";
+}
+
+// ---- Zones, export, reset ----
+let drawing = false, dragStart = null, dragNow = null;
+$("add-zone").onclick = () => { drawing = !drawing; $("add-zone").classList.toggle("on", drawing); $("stage").classList.toggle("drawing", drawing); };
+$("zones").addEventListener("change", (e) => {
+  const z = zones.find((q) => q.id === Number(e.target.dataset.id));
+  if (z && e.target.dataset.act === "name") { z.name = e.target.value.trim() || z.name; save(); }
+});
+$("zones").addEventListener("click", (e) => {
+  const z = zones.find((q) => q.id === Number(e.target.dataset.id));
+  if (!z) return;
+  if (e.target.dataset.act === "door") { z.door = !z.door; save(); }
+  if (e.target.dataset.act === "del" && confirm(`Delete ${z.name}?`)) { zones = zones.filter((q) => q !== z); save(); }
+});
+$("export").onclick = () => {
+  const now = Date.now(), rows = [["person", "zone", "start", "end", "minutes"]];
+  const open = [...openVisits].flatMap(([tid, m]) => [...m].map(([zid, start]) => ({
+    person: letter(tracker.tracks.find((t) => t.id === tid) ?? { id: tid }), zone: zones.find((z) => z.id === zid)?.name ?? "?", start, end: now, open: true })));
+  for (const v of visits.concat(open))
+    rows.push([v.person, v.zone, new Date(v.start).toISOString(), v.open ? "" : new Date(v.end).toISOString(), ((v.end - v.start) / 60000).toFixed(1)]);
+  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `visits-${dayKey()}.csv` });
+  a.click(); URL.revokeObjectURL(a.href);
+};
+$("reset").onclick = () => { if (confirm("Clear heatmap, zone times and visit history?")) { heat.fill(0); zoneTime = {}; visits = []; openVisits.clear(); save(); } };
+
+// ---- View transform: radar mm -> screen. With a room, the far wall is horizontal. ----
+const canvas = $("map"), ctx = canvas.getContext("2d");
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let V = { a: 1, b: 0, c: 0, d: -1, e: 0, f: 0, s: 1 };
+const toScreen = (x, y) => [V.a * x + V.c * y + V.e, V.b * x + V.d * y + V.f];
+function toWorld(sx, sy) {
+  const det = V.a * V.d - V.b * V.c, px = sx - V.e, py = sy - V.f;
+  return [(V.d * px - V.c * py) / det, (-V.b * px + V.a * py) / det];
+}
+function computeView(w, h) {
+  const theta = room ? Math.atan2(room[1].y - room[0].y, room[1].x - room[0].x) : 0;
+  const cs = Math.cos(theta), sn = Math.sin(theta);
+  const rot = (p) => ({ x: cs * p.x + sn * p.y, y: -sn * p.x + cs * p.y });
+  const R = Number($("range").value), h60 = (FOV_DEG * Math.PI) / 180;
+  const pts = (room ?? [{ x: -R * Math.sin(h60), y: R * Math.cos(h60) }, { x: R * Math.sin(h60), y: R * Math.cos(h60) }, { x: 0, y: R }])
+    .concat([{ x: 0, y: 0 }]).map(rot);
+  const minX = Math.min(...pts.map((p) => p.x)), maxX = Math.max(...pts.map((p) => p.x));
+  const minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));
+  const pad = 48, s = Math.min((w - 2 * pad) / (maxX - minX || 1), (h - 2 * pad) / (maxY - minY || 1));
+  const ox = w / 2 - (s * (minX + maxX)) / 2, oy = h / 2 + (s * (minY + maxY)) / 2;
+  // screen = (ox + s·px, oy − s·py) with p = R(−θ)·world
+  V = { a: s * cs, b: s * sn, c: s * sn, d: -s * cs, e: ox, f: oy, s };
+}
+
+const localPt = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+canvas.addEventListener("pointerdown", (e) => {
+  if (ed) { edDown(localPt(e)); canvas.setPointerCapture(e.pointerId); return; }
+  if (!drawing) return; dragStart = dragNow = localPt(e); canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointermove", (e) => { if (ed) { edMove(localPt(e)); return; } if (dragStart) dragNow = localPt(e); });
+canvas.addEventListener("pointerup", () => {
+  if (ed) { ed.drag = null; return; }
+  if (!dragStart) return;
+  const [x0, y0] = dragStart, [x1, y1] = dragNow;
+  dragStart = dragNow = null;
+  if (Math.abs(x1 - x0) < 12 || Math.abs(y1 - y0) < 12) return;
+  const poly = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([sx, sy]) => { const [x, y] = toWorld(sx, sy); return { x, y }; });
+  zones.push({ id: Date.now(), name: "Zone " + (zones.filter((z) => !z.door).length + 1), door: false, poly });
+  drawing = false; $("add-zone").classList.remove("on"); $("stage").classList.remove("drawing");
+  save();
+});
+
+function drawGrid(w, h, ox, oy, step) {
+  if (step < 6) return;
+  ctx.strokeStyle = css("--line"); ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = ox - Math.ceil(ox / step) * step; x <= w; x += step) { ctx.moveTo(Math.round(x) + 0.5, 0); ctx.lineTo(Math.round(x) + 0.5, h); }
+  for (let y = oy - Math.ceil(oy / step) * step; y <= h; y += step) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(w, Math.round(y) + 0.5); }
+  ctx.stroke();
+}
+function radarMarker(x, y, ang, color) {
+  const px = -Math.sin(ang), py = Math.cos(ang);
+  ctx.fillStyle = color; ctx.beginPath();
+  ctx.moveTo(x + 13 * Math.cos(ang), y + 13 * Math.sin(ang));
+  ctx.lineTo(x + 6 * px, y + 6 * py); ctx.lineTo(x - 6 * px, y - 6 * py); ctx.closePath(); ctx.fill();
+}
+function pathPoly(poly) { ctx.beginPath(); poly.forEach((p, i) => ctx[i ? "lineTo" : "moveTo"](...toScreen(p.x, p.y))); ctx.closePath(); }
+
+function draw() {
+  const dpr = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = css("--bg"); ctx.fillRect(0, 0, w, h);
+  if (ed) { drawEditor(w, h); return; }
+  computeView(w, h);
+  drawGrid(w, h, ...toScreen(0, 0), V.s * gridStepMm(V.s));
+
+
+  if ($("heat").value === "on") {
+    let max = 0; heat.forEach((v) => { if (v > max) max = v; });
+    if (max > 0) {
+      ctx.save(); if (room) { pathPoly(room); ctx.clip(); }
+      const rgb = css("--heat");
+      for (let cy = 0; cy < HEAT_H; cy++) for (let cx = 0; cx < HEAT_W; cx++) {
+        const v = heat[cy * HEAT_W + cx];
+        if (!v) continue;
+        const x0 = cx * HEAT_CELL - RADAR_MAX_MM, y0 = cy * HEAT_CELL;
+        pathPoly([{ x: x0, y: y0 }, { x: x0 + HEAT_CELL, y: y0 }, { x: x0 + HEAT_CELL, y: y0 + HEAT_CELL }, { x: x0, y: y0 + HEAT_CELL }]);
+        ctx.fillStyle = `rgba(${rgb}, ${(0.08 + 0.55 * Math.sqrt(v / max)).toFixed(3)})`;
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  if (room) { pathPoly(room); ctx.strokeStyle = css("--wall"); ctx.lineWidth = 2; ctx.stroke(); }
+
+  ctx.font = "500 11px -apple-system, sans-serif";
+  for (const z of zones) {
+    pathPoly(z.poly);
+    const col = css(z.door ? "--door" : "--ink");
+    ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash(z.door ? [4, 3] : []); ctx.stroke(); ctx.setLineDash([]);
+    const sp = z.poly.map((p) => toScreen(p.x, p.y));
+    ctx.fillStyle = col; ctx.fillText(z.name, Math.min(...sp.map((p) => p[0])) + 5, Math.min(...sp.map((p) => p[1])) + 14);
+  }
+  if (dragStart && dragNow) {
+    ctx.strokeStyle = css("--ink"); ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+    ctx.strokeRect(dragStart[0], dragStart[1], dragNow[0] - dragStart[0], dragNow[1] - dragStart[1]); ctx.setLineDash([]);
+  }
+
+  // Radar: small wedge pointing along +y
+  const [rx, ry] = toScreen(0, 0), [fx, fy] = toScreen(0, 300);
+  radarMarker(rx, ry, Math.atan2(fy - ry, fx - rx), css("--ink"));
+
+  if (cal) { ctx.fillStyle = css("--accent"); for (const p of cal.points.slice(-60)) { const [x, y] = toScreen(p.x, p.y); ctx.fillRect(x - 1.5, y - 1.5, 3, 3); } }
+
+  ctx.font = "600 11px -apple-system, sans-serif";
+  for (const t of tracker.people) {
+    const [x, y] = toScreen(t.x, t.y), st = stateOf(t);
+    ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2);
+    if (st === "unseen") { ctx.strokeStyle = css("--accent"); ctx.lineWidth = 1.5; ctx.stroke(); }
+    else { ctx.fillStyle = css("--accent"); ctx.fill(); }
+    ctx.fillStyle = css("--ink"); ctx.fillText(letter(t), x + 9, y + 4);
+  }
+
+  const stepMm = gridStepMm(V.s), m = V.s * stepMm;
+  ctx.strokeStyle = css("--muted"); ctx.lineWidth = 1; ctx.beginPath();
+  ctx.moveTo(16, h - 16); ctx.lineTo(16 + m, h - 16); ctx.moveTo(16, h - 20); ctx.lineTo(16, h - 12);
+  ctx.moveTo(16 + m, h - 20); ctx.lineTo(16 + m, h - 12); ctx.stroke();
+  ctx.fillStyle = css("--muted"); ctx.font = "11px -apple-system, sans-serif"; ctx.fillText(imperial() ? Math.round(stepMm / MM_PER_FT) + " ft" : "1 m", 22 + m, h - 12);
+}
+
+// ---- Sidebar ----
+const dur = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(s % 60).padStart(2, "0")}s` : `${s}s`; };
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let zonesHtml = "";
+function sidebar() {
+  const now = Date.now(), age = lastFrameAt ? now - lastFrameAt : Infinity;
+  if (DEMO) { $("led").className = "led ok"; $("link").textContent = "Demo"; }
+  else if (port) { $("led").className = "led " + (age < 1500 ? "ok" : "bad"); $("link").textContent = age < 1500 ? "Live" : `No data ${Math.round(age / 1000)}s`; }
+  $("rate").textContent = frameTimes.length > 1 ? (frameTimes.length / ((frameTimes.at(-1) - frameTimes[0]) / 1000 || 1)).toFixed(1) + " fps" : "";
+
+  const people = tracker.people;
+  $("people").innerHTML = people.length ? people.map((t) => {
+    const st = stateOf(t), zn = zones.filter((z) => !z.door && inPolygon(z.poly, t.x, t.y)).map((z) => z.name).join(", ");
+    return `<div class="row"><span>${letter(t)}${zn ? " · " + esc(zn) : ""}</span>
+      <span class="sub">${st === "unseen" ? "unseen " + dur(now - t.lastSeen) : st} · ${dur(now - t.born)}</span></div>`;
+  }).join("") : `<div class="empty">None</div>`;
+
+  const day = zoneTime[dayKey()] ?? {};
+  const html = zones.length ? zones.map((z) => {
+    const starts = people.filter((t) => inPolygon(z.poly, t.x, t.y)).map((t) => openVisits.get(t.id)?.get(z.id)).filter(Boolean);
+    const total = z.door ? "" : (starts.length ? `<span class="on-dot">●</span> ` : "") + dur(day[z.id] ?? 0);
+    return `<div class="zrow"><input class="name" data-act="name" data-id="${z.id}" value="${esc(z.name)}">
+      <span class="sub">${total}</span>
+      <button class="link ${z.door ? "zone-door" : ""}" data-act="door" data-id="${z.id}" title="Mark as exit">exit</button>
+      <button class="link" data-act="del" data-id="${z.id}" title="Delete">✕</button></div>`;
+  }).join("") : `<div class="empty">None</div>`;
+  if (html !== zonesHtml && !$("zones").contains(document.activeElement)) { $("zones").innerHTML = html; zonesHtml = html; }
+
+  if (room) {
+    const wd = Math.hypot(room[1].x - room[0].x, room[1].y - room[0].y) / 1000;
+    const dp = Math.hypot((room[0].x + room[1].x - room[2].x - room[3].x) / 2, (room[0].y + room[1].y - room[2].y - room[3].y) / 2) / 1000;
+    $("room-info").textContent = imperial() ? `${fmtLen(wd * 1000, true)} × ${fmtLen(dp * 1000, true)}` : `${wd.toFixed(1)} × ${dp.toFixed(1)} m`;
+  } else $("room-info").textContent = "Not mapped";
+  $("clear-room").hidden = !room;
+  $("draw-room").textContent = room ? "Edit room" : "Draw room";
+  $("range-row").hidden = !!room;
+}
+
+// ---- Serial link (Web Serial) ----
+let port = null, reader = null, keepReading = false;
+async function openPort(p) {
+  port = p;
+  await port.open({ baudRate: 115200 });
+  try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch {}   // let the ESP32 run
+  $("connect-panel").hidden = true; $("disconnect").hidden = false;
+  keepReading = true;
+  readLoop();
+}
+async function readLoop() {
+  const decoder = new TextDecoder();
+  let buf = "";
+  while (port && port.readable && keepReading) {
+    reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const dets = parseLine(buf.slice(0, nl));
+          buf = buf.slice(nl + 1);
+          if (dets) onFrame(dets, Date.now());
+        }
+        if (buf.length > 4096) buf = buf.slice(-512);
+      }
+    } catch { break; } finally { try { reader.releaseLock(); } catch {} }
+  }
+  const unplugged = keepReading, p = port;
+  port = null;
+  try { await p?.close(); } catch {}
+  $("led").className = "led bad"; $("link").textContent = unplugged ? "Disconnected" : "Not connected";
+  $("connect-msg").textContent = unplugged ? "Device disconnected." : "Disconnected.";
+  $("connect-panel").hidden = false; $("disconnect").hidden = true;
+}
+async function autoConnect() {
+  if (port) return;
+  const ports = await navigator.serial.getPorts();
+  if (ports.length) { try { await openPort(ports[0]); } catch (e) { $("connect-msg").textContent = "Port busy: " + e.message; } }
+}
+$("connect").onclick = async () => {
+  const filters = [{ usbVendorId: 0x10c4 }, { usbVendorId: 0x1a86 }, { usbVendorId: 0x0403 }];   // CP210x, CH34x, FTDI
+  try { await openPort(await navigator.serial.requestPort({ filters })); }
+  catch (e) { if (e.name !== "NotFoundError") $("connect-msg").textContent = "Could not open port: " + e.message; }
+};
+$("disconnect").onclick = () => { keepReading = false; try { reader?.cancel(); } catch {} };
+
+// ---- Demo (?demo): one person walks in and sits at a desk, another crosses and leaves by the door ----
+if (DEMO) {
+  if (!room) room = [{ x: -2600, y: 4600 }, { x: 2900, y: 4300 }, { x: 2700, y: 300 }, { x: -2500, y: 600 }];
+  if (!zones.length) zones = [
+    { id: 1, name: "Desk", door: false, poly: [{ x: -2300, y: 2000 }, { x: -1000, y: 2000 }, { x: -1000, y: 3000 }, { x: -2300, y: 3000 }] },
+    { id: 2, name: "Door", door: true, poly: [{ x: 2100, y: 3200 }, { x: 3300, y: 3200 }, { x: 3300, y: 4200 }, { x: 2100, y: 4200 }] }];
+  $("connect-panel").hidden = true;
+  if (new URLSearchParams(location.search).has("imperial")) $("units").value = "imperial";
+  if (new URLSearchParams(location.search).has("edit")) {
+    room = null; openEditor();
+    ed.corners = rectRoom(5200, 4100); edSyncInputs();
+    ed.radar = { x: 1600, y: 0, phi: Math.PI / 2 + 0.25 }; ed.stage = "adjust";
+  }
+  const t0 = Date.now();
+  setInterval(() => {
+    const t = (Date.now() - t0) / 1000, d = [];
+    if (t < 8) d.push({ x: 2400 - 4000 * (t / 8), y: 1200 + 1300 * (t / 8), speed: -400 });
+    else if (Math.floor(t) % 6 < 2) d.push({ x: -1600 + 30 * Math.sin(t * 5), y: 2500, speed: 0 });
+    const p = (t % 20) / 7;
+    if (p < 1) d.push({ x: -2000 + 4700 * p, y: 3700, speed: 300 });
+    d.push({ x: 1500, y: 4000, speed: 0 });
+    onFrame(parseLine("RD03R," + [0, 1, 2].map((i) => d[i] ? `${Math.round(d[i].x)},${Math.round(d[i].y)},${d[i].speed}` : "nan,nan,nan").join(",")), Date.now());
+    if (document.hidden || navigator.webdriver) { draw(); sidebar(); }   // headless: rAF doesn't tick
+  }, 100);
+} else if (!("serial" in navigator)) {
+  $("connect").disabled = true;
+  $("connect-msg").textContent = "Open this page in Chrome or Edge.";
+} else {
+  navigator.serial.addEventListener("connect", autoConnect);
+  autoConnect();
+}
+
+let lastSide = -Infinity;
+(function frame(now) {
+  draw();
+  if (now - lastSide > 250) { sidebar(); lastSide = now; }
+  requestAnimationFrame(frame);
+})(0);
+</script>
+</body>
+</html>

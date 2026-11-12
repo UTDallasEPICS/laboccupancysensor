@@ -1,0 +1,42 @@
+# C1001 USB bridge: the ESP32 only copies bytes between its USB serial port and the C1001, so the
+# sensor is driven entirely from the Mac by hub/tools/c1001-panel.js (no reflashing to change things).
+# Wiring: C1001 TX -> GPIO16, C1001 RX -> GPIO17, VIN -> 5V, GND -> GND.
+# Logging is off because the USB port carries the sensor's raw frames (115200 8N1).
+esphome:
+  name: c1001
+  friendly_name: C1001 Radar
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  baud_rate: 0   # frees UART0 (the USB port) for the bridge
+
+uart:
+  - id: usb
+    tx_pin: GPIO1
+    rx_pin: GPIO3
+    baud_rate: 115200
+    rx_buffer_size: 1024
+  - id: sensor
+    tx_pin: GPIO17   # C1001 RX
+    rx_pin: GPIO16   # C1001 TX
+    baud_rate: 115200
+    rx_buffer_size: 1024
+
+interval:
+  - interval: 5ms
+    then:
+      - lambda: |-
+          uint8_t buf[256];
+          size_t n;
+          while ((n = std::min<size_t>(id(sensor).available(), sizeof(buf))) > 0) {
+            id(sensor).read_array(buf, n);
+            id(usb).write_array(buf, n);
+          }
+          while ((n = std::min<size_t>(id(usb).available(), sizeof(buf))) > 0) {
+            id(usb).read_array(buf, n);
+            id(sensor).write_array(buf, n);
+          }
