@@ -4,13 +4,16 @@
   "private": true,
   "type": "module",
   "description": "Collects mmWave sensor data from one or more ESP32s, tracks people per room, stores it in SQLite and serves the web UI.",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test \"test/*.test.js\"",
     "replay": "node src/replay.js",
     "c1001": "node tools/c1001/panel.js",
-    "rawlog": "node tools/rawlog/cli.js"
+    "rawlog": "node tools/rawlog/cli.js",
+    "parity": "node tools/parity/compare.js"
   },
   "dependencies": {
     "@serialport/parser-readline": "^13.0.0",

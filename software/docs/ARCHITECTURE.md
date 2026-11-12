@@ -73,6 +73,18 @@ The RD-03D's main weakness drives the design: **it only reports motion**. So the
 All the thresholds are in `TRACKER_DEFAULTS` with a comment each. Tune them by recording real sessions
 (*Record raw data*) and replaying: `npm run replay -- ../recordings/<day>.jsonl`.
 
+### The C++ port
+
+`esphome/components/presence/` is a line-for-line C++ port of the tracker and of the single-sensor room
+logic in `building.js` (visits, room/zone time, exits, blind handling), so the ESP32 can track on its own.
+It has no ESPHome dependency and also builds on a desktop.
+
+**The two must stay identical.** `hub/tools/parity/` compiles the C++ with the system compiler, replays
+recordings through both versions against several room layouts (`layouts.js`), and requires the same visits
+to the millisecond and the same occupied time. `npm test` runs it on the sample recording plus generated
+edge cases (`synthetic.js`); `npm run parity` adds everything in `recordings/`. Change one version, change
+the other, and the test tells you when they agree again.
+
 ## Building model (`hub/src/building.js`)
 
 Building → rooms → sensors and zones. On top of the trackers it does the accounting:

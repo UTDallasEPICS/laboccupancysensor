@@ -72,7 +72,8 @@ replays 22 minutes of real data from the makerspace through the full pipeline an
 
 ```
 esphome/        ESP32 firmware (ESPHome). rd03d.yaml is the one you want.
-  components/   rawlog: custom component that logs raw frames to flash
+  components/   rawlog: logs raw frames to flash
+                presence: the tracker ported to C++ to run on the ESP32 (in progress)
 hub/            the Node service: src/ (ingest, tracking, storage, HTTP), test/, scripts/ (macOS autostart)
 shared/         tracker, geometry, units — used by both the hub and the browser UI
 web/            the browser UI (plain JS, no build step)
@@ -88,7 +89,8 @@ evaluation of the DFRobot C1001 (SEN0623) radar, which was parked because it onl
 ## Tests
 
 ```sh
-cd hub && npm test        # 60 tests: tracker behaviour, geometry, pipeline, HTTP API, raw log decoding
+cd hub && npm test        # tracker behaviour, geometry, pipeline, HTTP API, raw log decoding, JS ↔ C++ parity
+npm run parity            # parity on your own recordings/ too
 ```
 
 ## Known limits
