@@ -4,8 +4,7 @@ Track where people are in a room, and how long they stay, using a **$3 Ai-Thinke
 **ESP32**. A small Node service (the *hub*) reads every sensor, tracks people per room, stores the results in
 one SQLite database and serves a live floor-plan UI.
 
-Built as an EPICS project for **lab.ms**, the Richardson makerspace. The end goal is a sensor unit in each room
-of the space, all reporting to one central hub — see [docs/ROADMAP.md](docs/ROADMAP.md) for what's left.
+Built as an EPICS project for **lab.ms**, the Richardson makerspace.
 
 ![Live view: one sensor (triangle) tracking two people](screenshots/rd03d-ui.png)
 
@@ -68,7 +67,6 @@ replays 22 minutes of real data from the makerspace through the full pipeline an
 | [docs/FIRMWARE.md](docs/FIRMWARE.md) | ESPHome build/flash, what the firmware does, the on-board frame log |
 | [docs/ROOM-SETUP.md](docs/ROOM-SETUP.md) | Using the UI: rooms, sensor placement, walk-the-corners, zones, settings |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How data flows, the wire protocol, the tracker, the database, the HTTP API |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | From one sensor on a laptop to every room of the makerspace |
 
 ## Repository layout
 

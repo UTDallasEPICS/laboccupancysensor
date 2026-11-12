@@ -36,7 +36,7 @@ The same lines work over any transport:
 - **USB serial** (`hub/src/sources/serial.js`): the hub scans for ESP32 USB bridges (CP210x, CH34x, FTDI) every
   3 s, opens them at 115200 baud and reconnects after unplugging. Several boards on a USB hub just work.
 - **UDP** (`hub/src/sources/udp.js`): datagrams to port 5170, one or more newline-separated lines each. The hub
-  listens on this today; the firmware doesn't send it yet (see [ROADMAP.md](ROADMAP.md)).
+  listens on this today; the firmware doesn't send it yet.
 - **Replay** (`hub/src/replay.js`): `recordings/*.jsonl`, one `{"t": epoch_ms, "s": sensor_id, "l": line}` per row.
 
 `router.js` keys everything by the `RDID`, not by the port/address it arrived on, so a board keeps its identity
