@@ -11,9 +11,10 @@ esp32:
 
 external_components:
   - source: {type: local, path: components}
-    components: [rawlog]
+    components: [rawlog, presence]
 
 logger:
+  tx_buffer_size: 2048   # PBATCH lines (upload batches over USB) run to ~1 KB
   level: INFO   # keeps the USB stream mostly RD03D lines; DEBUG adds component chatter
   # Target updates are only printed at VERBOSE in this ESPHome version; switch level and
   # add `logs: {sensor: VERBOSE}` to watch them over USB (very chatty: ~160 lines/s).
@@ -30,7 +31,7 @@ wifi:
     password: !secret ap_password
 
 captive_portal:
-improv_serial:
+# No improv_serial: the presence component reads the USB serial for layouts pushed by the hub.
 
 api:
   encryption:
@@ -48,6 +49,20 @@ time:
 rawlog:
   id: frame_log
 
+# On-board tracking: this board runs the hub's tracker itself and reports visits, per-minute occupancy and heat
+# as upload batches to the central database (hub/src/central.js). Over USB the hub reads them from the log
+# ("PBATCH" lines) and pushes the room layout back; set upload_url to send them over Wi-Fi instead/as well.
+# The SD card queue can't be used on the rev 1 PCB: J1 is mirrored, which put the card's CMD line on a flash pin
+# (GPIO7). Until a board fix (or rd03d_sdborrow.yaml shows a workaround), uploads queue in flash. See
+# docs/HARDWARE.md.
+presence:
+  id: unit
+  time_id: sntp_time
+  upload_interval: 60s
+  # upload_url: https://central.example/api/ingest
+  # api_key: !secret presence_key
+  # sd_card: {clk_pin: 17, mosi_pin: 23, miso_pin: 16, cs_pin: 5}   # once CMD is on GPIO23 (next board revision)
+
 # Live page with every sensor at http://rd03d.local/ (also serves /events as SSE).
 web_server:
   port: 80
@@ -56,8 +71,8 @@ web_server:
 
 uart:
   id: uart_rd03d
-  rx_pin: GPIO16   # radar TX
-  tx_pin: GPIO17   # radar RX (needed to set tracking_mode)
+  rx_pin: GPIO19   # radar TX (custom PCB; was GPIO16 on the breadboard)
+  tx_pin: GPIO18   # radar RX (custom PCB; found with rd03d_txprobe.yaml, the only pin the radar ACKs)
   baud_rate: 256000
   parity: NONE
   stop_bits: 1
@@ -95,6 +110,11 @@ uart:
           }
           ESP_LOGI("raw", "%s", out);
           id(frame_log).add_frame(count, xys);
+          id(unit).add_frame(count, xys);
+          // Frames resuming after a gap means the radar (re)started, and it powers up in single-target mode.
+          uint32_t now = millis();
+          if (now - id(last_frame_ms) > 2000) id(mode_pending) = true;
+          id(last_frame_ms) = now;
 
 rd03d:
   id: radar
@@ -139,9 +159,39 @@ sensor:
       distance: {name: Target 3 Distance}
       angle: {name: Target 3 Angle}
 
+# Multi-target mode. The rd03d driver sends it once, 100 ms after boot, and never checks the reply; that misses a
+# radar that boots later or reconnects (it comes back in single-target mode). Send it whenever frames resume after a
+# gap, and every 5 min as a backstop. Outside config mode the radar answers with an ACK and keeps streaming.
+globals:
+  - id: last_frame_ms
+    type: uint32_t
+    initial_value: '0'
+  - id: mode_pending
+    type: bool
+    initial_value: 'true'
+
+script:
+  - id: set_multi_target
+    then:
+      - uart.write:
+          id: uart_rd03d
+          data: [0xFD, 0xFC, 0xFB, 0xFA, 0x02, 0x00, 0x90, 0x00, 0x04, 0x03, 0x02, 0x01]
+      - logger.log: {level: INFO, format: "RD-03D: sent multi-target mode"}
+
 # Identify this board to the hub, which keys sensors by MAC so it doesn't matter which USB port or
 # network address a board arrives on.
 interval:
   - interval: 2s
     then:
       - lambda: 'ESP_LOGI("id", "RDID,%s,rd03d", get_mac_address().c_str());'
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: 'return id(mode_pending) && millis() - id(last_frame_ms) < 1000;'
+          then:
+            - lambda: 'id(mode_pending) = false;'
+            - script.execute: set_multi_target
+  - interval: 5min
+    then:
+      - script.execute: set_multi_target

@@ -15,6 +15,7 @@ namespace presence {
 struct Zone {
   int id;
   bool exit;                     // a way out (door) rather than an area to time
+  bool ignore = false;           // nothing detected here is tracked (a fan, a curtain, a fixed reflection)
   std::vector<Point> polygon;    // room frame, mm
 };
 
@@ -49,6 +50,9 @@ class Room {
   static constexpr double ROOM_MARGIN_MM = 400;     // detections this far outside the walls still count
   static constexpr double FOV_RAD = 60 * 3.141592653589793 / 180;
   static constexpr double RANGE_MM = 8000;
+  static constexpr double HEAT_CELL_MM = 200;      // heatmap resolution (building.js HEAT_CELL_MM)
+  static constexpr int64_t REENTRY_MS = 30000;      // lost mid-room and seen again nearby = the same visit
+  static constexpr double REENTRY_MM = 2000;
 
   explicit Room(const RoomLayout &layout);
 
@@ -67,9 +71,12 @@ class Room {
   std::vector<Visit> take_visits() { std::vector<Visit> v; v.swap(visits_); return v; }
   Time take_room_time() { Time t = room_time_; room_time_ = {}; return t; }
   std::map<int, Time> take_zone_time() { std::map<int, Time> z; z.swap(zone_time_); return z; }
+  // Person-time per heatmap cell (cell = floor(mm / HEAT_CELL_MM)), as building.js accounts it.
+  std::map<std::pair<int, int>, int64_t> take_heat() { std::map<std::pair<int, int>, int64_t> h; h.swap(heat_); return h; }
 
  protected:
   struct Open {
+    int person;                                   // the track id the visit started with
     int64_t start;
     std::vector<std::pair<int, int64_t>> zones;   // zone id -> entered at, in order entered
   };
@@ -79,6 +86,16 @@ class Room {
   void end_track_(int id, int64_t end, bool discard);
   void end_all_(int64_t end, Reason reason);
   void close_visit_(int person, int zone_id, int64_t start, int64_t end);
+  void park_(const Track &t, int64_t end);
+  bool resume_(const Track &t, int64_t now, Open &out);
+  void expire_parked_(int64_t now);
+  void close_parked_();
+
+  struct Parked {
+    int person;
+    int64_t start, end;
+    double x, y;
+  };
 
   RoomLayout layout_;
   Tracker tracker_;
@@ -90,9 +107,11 @@ class Room {
   int64_t last_tick_ = 0;
   bool has_tick_ = false;
   std::map<int, Open> open_;                      // track id -> open visit
+  std::vector<Parked> parked_;                    // visits of people lost mid-room, waiting REENTRY_MS
   std::vector<Visit> visits_;
   Time room_time_;
   std::map<int, Time> zone_time_;
+  std::map<std::pair<int, int>, int64_t> heat_;
 };
 
 }  // namespace presence

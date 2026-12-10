@@ -3,13 +3,16 @@
 //   c++ -std=c++17 -O2 -I esphome/components/presence hub/tools/parity/replay.cpp \
 //       esphome/components/presence/{tracker,room}.cpp -o presence-replay
 //   presence-replay <layout.txt> <recording.jsonl>
+//   presence-replay <layout.txt> <recording.jsonl> --batches <unit> <every_ms>
+//     instead of the summary, print the upload batches a unit would send (one JSON per line), every
+//     <every_ms> of recording time, through the same Batcher the firmware uses.
 //
 // layout.txt, one directive per line (written by compare.js):
 //   pose <x> <y> <phi>      | nopose
 //   mirror <0|1>
 //   maxHoldMs <ms>
 //   walls <x> <y> <x> <y> ...
-//   zone <id> <area|exit> <x> <y> ...
+//   zone <id> <area|exit|ignore> <x> <y> ...
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +22,7 @@
 #include <sstream>
 #include <string>
 
+#include "batcher.h"
 #include "room.h"
 
 using namespace presence;
@@ -112,6 +116,7 @@ static RoomLayout read_layout(const char *path) {
       Zone z; std::string kind;
       ss >> z.id >> kind;
       z.exit = kind == "exit";
+      z.ignore = kind == "ignore";
       points(z.polygon);
       lay.zones.push_back(z);
     }
@@ -119,11 +124,46 @@ static RoomLayout read_layout(const char *path) {
   return lay;
 }
 
+static int run_batches(Room &room, std::ifstream &in, const char *unit, int64_t every) {
+  Batcher batcher(unit, 1);
+  std::string row, l;
+  std::vector<Detection> dets;
+  bool started = false;
+  int64_t next = 0, last = 0, due = 0;
+  auto flush = [&](int64_t now) {
+    while (!batcher.empty()) std::printf("%s\n", batcher.take(now, 0, "replay", "", 64).c_str());
+  };
+  while (std::getline(in, row)) {
+    int64_t t;
+    if (row.find_first_not_of(" \t\r") == std::string::npos || !parse_record(row, t, l)) continue;
+    if (!started) { next = t; due = t + every; started = true; }
+    last = t;
+    while (next <= t) {
+      room.tick(next);
+      batcher.collect(room, next);
+      if (next >= due) { flush(next); due = next + every; }
+      next += 100;
+    }
+    if (parse_frame(l, dets)) room.ingest(dets, t);
+  }
+  if (started) {
+    room.tick(last + 100);
+    room.shutdown(last + 100);
+    batcher.collect(room, last + 100);
+    flush(last + 100);
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
-  if (argc != 3) { std::fprintf(stderr, "usage: presence-replay <layout.txt> <recording.jsonl>\n"); return 1; }
+  if (argc != 3 && !(argc == 6 && std::strcmp(argv[3], "--batches") == 0)) {
+    std::fprintf(stderr, "usage: presence-replay <layout.txt> <recording.jsonl> [--batches <unit> <every_ms>]\n");
+    return 1;
+  }
   Room room(read_layout(argv[1]));
   std::ifstream in(argv[2]);
   if (!in) { std::fprintf(stderr, "can't read %s\n", argv[2]); return 1; }
+  if (argc == 6) return run_batches(room, in, argv[4], std::strtoll(argv[5], nullptr, 10));
 
   // Same clock as hub/src/replay.js: tick every 100 ms of recording time, ticks due at or before a frame
   // run before it.
@@ -133,8 +173,10 @@ int main(int argc, char **argv) {
   int64_t next = 0, last = 0, frames = 0;
   Time room_time;
   std::map<int, Time> zone_time;
+  std::map<std::pair<int, int>, int64_t> heat;
   std::vector<Visit> visits;
   auto drain = [&]() {
+    for (auto &[cell, ms] : room.take_heat()) heat[cell] += ms;
     for (auto &v : room.take_visits()) visits.push_back(v);
     Time t = room.take_room_time();
     room_time.occupied_ms += t.occupied_ms; room_time.person_ms += t.person_ms;
@@ -163,6 +205,12 @@ int main(int argc, char **argv) {
   for (size_t i = 0; i < visits.size(); i++)
     std::printf("%s[%d,%d,%lld,%lld]", i ? "," : "", visits[i].person, visits[i].zone_id, (long long) visits[i].start,
                 (long long) visits[i].end);
-  std::printf("]}\n");
+  std::printf("],\"heat\":{");
+  first = true;
+  for (auto &[cell, ms] : heat) {
+    std::printf("%s\"%d,%d\":%lld", first ? "" : ",", cell.first, cell.second, (long long) ms);
+    first = false;
+  }
+  std::printf("}}\n");
   return 0;
 }

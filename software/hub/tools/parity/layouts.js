@@ -1,5 +1,5 @@
 // Room layouts the parity check replays every recording against. Between them they exercise the tracker
-// with and without walls, the wall margin, exit zones, area zones, a mirrored sensor, a rotated pose and
+// with and without walls, the wall margin, exit zones, area zones, an ignore zone, a mirrored sensor, a rotated pose and
 // different "forget still person" times. Coordinates are mm in the room frame; with the default pose
 // (phi = 90°) the room frame is the sensor frame: +y straight out, +x to the side.
 const DEFAULT_POSE = { x: 0, y: 0, phi: Math.PI / 2 };
@@ -19,6 +19,7 @@ export const LAYOUTS = [
       { kind: "area", polygon: rect(-900, 200, 100, 1200) },
       { kind: "area", polygon: rect(-1500, 1500, 1500, 3000) },
       { kind: "exit", polygon: rect(500, 3200, 1500, 4100) },
+      { kind: "ignore", polygon: rect(-600, -100, 600, 500) },   // the RD-03D's fixed near-field reflection
     ] },
 
   // Mounted upside down in a small room with a door on the far wall; still people are never forgotten.
