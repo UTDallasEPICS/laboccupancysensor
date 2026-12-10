@@ -1,0 +1,23 @@
+# Pin finder for a new board: counts edges on every free GPIO (inputs only, weak pull-downs, nothing
+# driven) and logs "PINSCAN pin:edges/level" every 2 s. The radar's TX shows ~1000+ edges/s.
+esphome:
+  name: pinscan
+  friendly_name: RD-03D Radar
+  includes: [pinscan.h]
+  on_boot:
+    priority: -100
+    then:
+      - lambda: ps_setup();
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+interval:
+  - interval: 2s
+    then:
+      - lambda: ps_report();

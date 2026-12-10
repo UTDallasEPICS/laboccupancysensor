@@ -35,6 +35,34 @@ The RD-03D needs **5 V power** but its **UART is 3.3 V**, so it connects straigh
 
 Check the pin labels printed on your module's silkscreen — pigtail colours vary between sellers.
 
+### Custom PCB (radar + microSD)
+
+The unit PCB (rev 1) puts the radar and a microSD socket on one ESP32 DevKit (38-pin). In the schematic, J1
+(the DevKit's GPIO row) is numbered from the USB end, but the footprint's pin 1 (square pad) is at the antenna
+end, as J2's is. So every J1 net lands on the pin at the mirror position: hole *n* carries the label of hole
+20 − *n*. J2 (5V, GND, 3.3V) is numbered the right way and is fine. Measured on the board
+(`rd03d_pinscan.yaml`, `rd03d_txprobe.yaml`, `rd03d_pullscan.yaml`):
+
+| signal | schematic says | ESP32 pin it is really on |
+|---|---|---|
+| radar TX → ESP32 (UART RX) | `IO16` | `GPIO19` |
+| ESP32 → radar RX (UART TX) | `IO17` | `GPIO18` |
+| SD `CD/DAT3` (CS) | `IO5` | `GPIO5` (middle pin, unchanged) |
+| SD `CLK` | `IO18` | `GPIO17` |
+| SD `DAT0` (MISO) | `IO19` | `GPIO16` |
+| SD `CMD` (MOSI) | `IO23` | `SD0` = `GPIO7`, one of the flash pins |
+| GND | J1 pins 13, 19 | `GPIO4` (measured: tied to ground) and `CLK` = `GPIO6` |
+
+The radar and the card share no pins. `rd03d.yaml` uses the radar on 19/18 and works. The card can't be used as
+built, because its CMD line is on the ESP32's own flash bus; `rd03d_sdborrow.yaml` tests whether it can be
+driven anyway while flash access is paused (read-only). Until then the unit queues uploads in a flash partition,
+which covers the offline buffering the card was for. Hole 19 should be grounding `GPIO6`, which would stop the
+ESP32 booting, yet it boots: check that hole with a meter before relying on it.
+
+**Next revision:** reverse J1's pin numbers in the schematic symbol (pin 1 = GND at the antenna end, pin 19 =
+CLK) and reconnect the nets by label, or rotate the J1 footprint 180° so its square pad is at the USB end. On
+any new board, check where each header's square pad sits against the module before ordering.
+
 If you wire TX/RX the other way round, nothing breaks; you just get no frames. `esphome/rd03d_diag.yaml` is a
 listen-only build that dumps whatever arrives on GPIO16 and GPIO17 so you can tell which one the radar is on.
 

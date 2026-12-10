@@ -16,9 +16,11 @@
                                                               browser: web/ + shared/
 ```
 
-**The sensor is dumb on purpose.** It decodes the radar's binary frames into one line of text and sends it on.
-All interpretation — which detections are the same person, who is sitting still, who left, how long anyone
-stayed — happens in the hub, because only the hub knows the room layout and can combine several sensors.
+**Two ways to run a sensor.** A plain sensor just decodes the radar's frames into text lines and the hub does
+all the interpretation (which detections are the same person, who is sitting still, who left, how long anyone
+stayed). A **radar unit** runs that same tracker on the ESP32 and uploads only its conclusions; see
+[Radar units and the central database](#radar-units-and-the-central-database). `rd03d.yaml` does both: frame
+lines for the live view, and batches.
 
 ## Wire protocol (sensor → hub)
 
@@ -102,6 +104,47 @@ Building → rooms → sensors and zones. On top of the trackers it does the acc
 
 Results are buffered in memory and written in one transaction every 5 s.
 
+## Radar units and the central database
+
+The end state is many radar units (RD-03D + ESP32 + SD card, on battery) feeding one database. A unit can't
+stream ~10 frames/s over Wi-Fi on battery, so it **tracks on board**: `esphome/components/presence` runs the
+same tracker and room accounting as the hub (the C++ port, checked against the JS by the parity harness), and
+uploads only what it concluded.
+
+```
+ unit: frames ─▶ Room (tracker + visits/time/heat) ─▶ Batcher ─▶ queue (SD/flash/RAM) ─▶ POST /api/ingest ─┐
+            ▲                                                         └─▶ "PBATCH {json}" on USB ───────┤
+            └── layout: GET /api/units/<mac>/config (or "PCONFIG {json}" pushed over USB) ◀────────────┤
+                                                                                                        ▼
+                                                     hub/central server: central.js ─▶ same tables as the hub's own tracking
+```
+
+A **batch** (`presence::Batcher`, applied by `hub/src/central.js`) is additive, so the server only sums:
+
+```
+{ "v":1, "unit":"<mac>", "boot":12, "seq":40, "sent":<ms>, "layout":"<version>", "health":{fps, maxTargets, queued, sd, rssi, ...},
+  "visits":  [{"zone":0|id, "person":3, "start":ms, "end":ms}],
+  "minutes": [{"t":ms, "occupiedMs":..., "personMs":..., "peak":2, "zones":{"<id>":[occupiedMs, personMs]}}],
+  "heat":    [{"t":hour ms, "cx":..., "cy":..., "ms":...}] }
+```
+
+- **Exactly once:** `(unit, boot, seq)` is recorded with the batch in one transaction; a retry is acknowledged
+  and skipped. `boot` is a counter in the unit's NVS, so `seq` restarting at 0 after a reboot is a new key.
+- **Time:** the unit tracks on its uptime clock and converts to Unix ms when it packages a batch (SNTP). Until
+  the clock is set it holds its data; a unit with no upload URL sends USB batches marked `"clock":"uptime"` and
+  the hub places them by its own receive time.
+- **Layout:** pose, mirror, walls and zones live in the central database, as for hub-tracked sensors. The unit
+  fetches them (cached in NVS) and stamps each batch with the version it used; over USB the hub pushes them when
+  a batch shows an old version.
+- **Offline:** batches wait on the SD card if it mounts, else in the 256 KB `pqueue` flash partition
+  (`flash_ring.*`: an append-only ring that survives reboots and power cuts, about 250 busy hours), else in RAM.
+  `hub/test/flashring.test.js` runs it against a simulated flash chip that loses power mid-write.
+- **People** are stored as `<unit>-<boot>-<track id>`. A room with a unit in it is *unit-managed*: the hub
+  still tracks its USB/UDP frames for the live view, but records nothing itself; the uploads are the record.
+- **Equivalence:** `hub/test/central.test.js` replays a recording through the firmware's C++ (Room + Batcher)
+  and the batches stored centrally must equal, table by table, what the hub stores tracking it itself.
+  `node tools/unit-sim.js <recording>` does the same against a running hub.
+
 ## Database
 
 `data/presence.db`, SQLite (Node's built-in `node:sqlite`, WAL mode). Override with `PRESENCE_DB`.
@@ -110,11 +153,14 @@ Results are buffered in memory and written in one transaction every 5 s.
 |---|---|---|
 | `rooms` | id, name, polygon (JSON), created | layout |
 | `sensors` | id (MAC), name, kind, room_id, pose (JSON), mirror, last_seen | layout |
-| `zones` | id, room_id, name, kind (`area`/`exit`), polygon (JSON) | layout |
+| `zones` | id, room_id, name, kind (`area`/`exit`/`ignore`), polygon (JSON) | layout |
 | `visits` | id, room_id, zone_id (NULL = room), person, start, end | epoch ms |
 | `room_time` | day, room_id, occupied_ms, person_ms | day = local `YYYY-MM-DD` |
 | `zone_time` | day, zone_id, occupied_ms, person_ms | |
 | `heat` | room_id, day, cx, cy, ms | 200 mm cells |
+| `occupancy` | room_id, minute, occupied_ms, person_ms, peak | per-minute; hour-of-day patterns |
+| `ingest_batches` | unit, boot, seq, received | unit uploads already applied |
+| `unit_status` | unit, received, boot, seq, layout, health (JSON) | last report per unit |
 | `settings` | key, value (JSON) | |
 
 Raw frames are **not** stored in the database (they'd be ~1 M rows/sensor/day); turn on recording for that.
@@ -133,8 +179,13 @@ Raw frames are **not** stored in the database (they'd be ~1 M rows/sensor/day); 
 | `PUT /api/settings` | `{maxHoldMs, record}` |
 | `GET /api/stats?day=&room=` | a day's room/zone totals and a room's heat |
 | `GET /api/visits.csv?from=&to=` | visits as CSV (epoch ms; default last 7 days) |
+| `GET /api/insights?room=&from=&to=` | totals, hour-of-day, per-day, zones, heat, sensor health (the Insights page) |
+| `POST /api/ingest` | a unit's batch (see above); 409 = unit not in a room yet, retry later |
+| `GET /api/units/:id/config` | a unit's layout and its version |
+| `GET /api/units` | last report from every unit |
 
-No authentication. It binds to `127.0.0.1` unless `PRESENCE_HOST` says otherwise.
+The two unit endpoints require `Authorization: Bearer <PRESENCE_INGEST_KEY>` when that is set. Otherwise no
+authentication. It binds to `127.0.0.1` unless `PRESENCE_HOST` says otherwise.
 
 ## Configuration
 
@@ -145,3 +196,4 @@ No authentication. It binds to `127.0.0.1` unless `PRESENCE_HOST` says otherwise
 | `PRESENCE_UDP_PORT` | 5170 (always listens on all interfaces) |
 | `PRESENCE_DB` | `data/presence.db` |
 | `PRESENCE_RECORDINGS` | `recordings/` |
+| `PRESENCE_INGEST_KEY` | unset (unit uploads unauthenticated; set it before exposing the hub) |
