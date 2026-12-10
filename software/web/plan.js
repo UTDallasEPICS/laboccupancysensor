@@ -29,7 +29,7 @@ export function drawGrid(ctx, view, w, h, step) {
   const px = view.s * step;
   if (px < 6) return;
   const [ox, oy] = view.toS({ x: 0, y: 0 });
-  ctx.strokeStyle = css("--line"); ctx.lineWidth = 1; ctx.beginPath();
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1; ctx.beginPath();
   for (let x = ox - Math.ceil(ox / px) * px; x <= w; x += px) { ctx.moveTo(Math.round(x) + 0.5, 0); ctx.lineTo(Math.round(x) + 0.5, h); }
   for (let y = oy - Math.ceil(oy / px) * px; y <= h; y += px) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(w, Math.round(y) + 0.5); }
   ctx.stroke();

@@ -1,0 +1,34 @@
+/* Insights charts. Colours: the reference data-viz palette's blue (one series everywhere) and its blue
+   sequential ramp for the heatmap; text stays in the page's inks. */
+body.insights { --series-1: #257de0; --seq-lo: #dbeafe; --seq-hi: #0e3d7e; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) body.insights { --series-1: #338ced; --seq-lo: #0f2c55; --seq-hi: #9dc8f7; }
+}
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+figure.card { margin: 0; }
+.card.wide { grid-column: 1 / -1; }
+figcaption.card-h { flex-wrap: wrap; row-gap: 0; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .axis { fill: var(--muted); font-size: 11px; }
+.chart .gridline { stroke: var(--grid); stroke-width: 1; }
+.chart .baseline { stroke: var(--line-strong); stroke-width: 1; }
+.chart .mark { fill: var(--series-1); }
+.chart .hit { fill: transparent; }
+.chart g.on .mark { opacity: .8; }
+.chart g.on .hit { fill: var(--surface-2); }
+.chart .wall { fill: none; stroke: var(--wall); stroke-width: 2; }
+.chart .sensor { fill: var(--ink); }
+.empty-chart { color: var(--muted); padding: 36px 0; text-align: center; }
+.ramp { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin-top: 10px; }
+.ramp i { flex: 0 0 120px; height: 8px; border-radius: 2px; background: linear-gradient(90deg, var(--seq-lo), var(--seq-hi)); }
+.zone-row { display: grid; grid-template-columns: minmax(80px, 140px) 1fr 64px; align-items: center; gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.zone-row:first-child { border-top: 0; }
+.zone-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.zone-row .track { height: 10px; }
+.zone-row .fill { height: 100%; background: var(--series-1); border-radius: 0 4px 4px 0; min-width: 2px; }
+.zone-row .val { text-align: right; }
+.zone-row .meta { grid-column: 1 / -1; color: var(--muted); font-size: 12px; margin-top: -2px; }
+details { margin-top: 10px; color: var(--muted); }
+details summary { cursor: pointer; font-size: 12px; width: max-content; }
+details table.data { margin-top: 8px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: table; }
