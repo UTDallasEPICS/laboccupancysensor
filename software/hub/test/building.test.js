@@ -162,3 +162,76 @@ test("detections outside the walls are ignored", () => {
   h.run(30, (i) => ({ S1: [{ x: 0, y: 6000 + i * 30, speed: 300 }] }));   // someone in the next room
   assert.equal(h.b.snapshot(h.t).rooms[0].people.length, 0);
 });
+
+test("resetting a room drops the people it is holding and records nothing for them", () => {
+  const h = harness();
+  h.run(1, () => ({ S1: [] }));
+  h.run(20, walkIn("S1"));
+  h.run(100, still("S1"));
+  assert.equal(h.b.snapshot(h.t).rooms[0].people.length, 1);
+  h.b.resetRoom(1);
+  assert.equal(h.b.snapshot(h.t).rooms[0].people.length, 0);
+  h.run(50, quiet("S1"));                  // the held person must not come back, nor be written as a visit
+  assert.equal(h.b.snapshot(h.t).rooms[0].people.length, 0);
+  h.b.shutdown(h.t);
+  assert.equal(h.store.visits(T0 - 1, h.t + 1).length, 0);
+  const s = h.stats();
+  assert.equal(s.roomTime.reduce((a, r) => a + r.occupiedMs, 0), 0);
+  assert.equal(s.heat.length, 0);
+});
+
+test("detections inside an ignore zone never become people", () => {
+  const h = harness();
+  h.run(1, () => ({ S1: [] }));
+  h.store.addZone({ roomId: 1, name: "Fan", kind: "ignore", polygon: [{ x: -1500, y: 1000 }, { x: 0, y: 1000 }, { x: 0, y: 3500 }, { x: -1500, y: 3500 }] });
+  h.b.reload(h.t);
+  h.run(20, walkIn("S1"));                 // walks entirely inside the ignored area
+  h.run(100, still("S1"));
+  assert.equal(h.b.snapshot(h.t).rooms[0].people.length, 0);
+  assert.equal(h.b.snapshot(h.t).sensors[0].raw.length, 1);   // the raw view still shows what the radar saw
+});
+
+test("a database from before ignore zones is migrated with its zones intact", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const file = join(mkdtempSync(join(tmpdir(), "presence-")), "old.db");
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE rooms (id INTEGER PRIMARY KEY, name TEXT NOT NULL, polygon TEXT, created INTEGER NOT NULL);
+    CREATE TABLE zones (id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('area', 'exit')), polygon TEXT NOT NULL);
+    INSERT INTO rooms VALUES (1, 'Lab', NULL, 0);
+    INSERT INTO zones VALUES (7, 1, 'Door', 'exit', '[{"x":0,"y":0},{"x":1,"y":0},{"x":1,"y":1}]');`);
+  old.close();
+  const store = new Store(file);
+  assert.deepEqual(store.zones().map((z) => [z.id, z.name, z.kind]), [[7, "Door", "exit"]]);
+  const id = store.addZone({ roomId: 1, name: "Fan", kind: "ignore", polygon: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }] });
+  assert.equal(store.zones().find((z) => z.id === id).kind, "ignore");
+  new Store(file);   // already migrated: opening again is a no-op
+});
+
+test("someone lost mid-room and seen again nearby within 30 s is one visit", () => {
+  const h = harness();
+  h.run(1, () => ({ S1: [] }));
+  h.run(20, walkIn("S1"));                                     // walking, reaches (-800, ~2450)
+  h.run(80, quiet("S1"));                                      // radar loses them mid-walk: dropped after 4 s
+  assert.equal(h.b.snapshot(h.t).rooms[0].people.length, 0);
+  h.run(30, (i) => ({ S1: [{ x: -600, y: 2400 + i * 20, speed: 300 }] }));   // back, 0.2 m away
+  h.b.shutdown(h.t);
+  const v = h.store.visits(T0 - 1, h.t + 1).filter((x) => x.zone == null);
+  assert.equal(v.length, 1, JSON.stringify(v));
+  assert.ok(near(v[0].start, T0 + 300, 500) && near(v[0].end, h.t, 200));
+});
+
+test("someone reappearing far away, or after the window, is a new visit", () => {
+  for (const [gapFrames, x] of [[80, 2500], [400, -600]]) {   // 2+ m away; 40 s later
+    const h = harness();
+    h.run(1, () => ({ S1: [] }));
+    h.run(20, walkIn("S1"));
+    h.run(gapFrames, quiet("S1"));
+    h.run(60, (i) => ({ S1: [{ x, y: 2400 + i * 10, speed: 300 }] }));   // long enough to be a visit of its own
+    h.b.shutdown(h.t);
+    assert.equal(h.store.visits(T0 - 1, h.t + 1).filter((v) => v.zone == null).length, 2, `gap ${gapFrames}, x ${x}`);
+  }
+});

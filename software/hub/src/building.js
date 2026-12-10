@@ -11,6 +11,9 @@ const LIVE_MS = 2000;          // no frame from any of a room's sensors for this
 const BLIND_RESET_MS = 60000;  // blind this long = nothing can be inferred any more; end everyone's visit
 const MAX_TICK_MS = 5000;      // longer gaps between ticks (process stalled, Mac asleep) are not counted
 const MIN_VISIT_MS = 3000;     // shorter zone visits are noise (walking through)
+// Someone the radar loses mid-room and picks up again nearby is the same visit, not a new one (NAMO's re-entry
+// window). Measured on the 2026-12-03 recording: 16 of 27 room visits began <30 s after another ended.
+const REENTRY_MS = 30000, REENTRY_MM = 2000;
 const ROOM_MARGIN_MM = 400;    // detections this far outside the walls still count (walls aren't exact)
 export const HEAT_CELL_MM = 200;
 
@@ -52,7 +55,7 @@ export class Building {
         }
         rt.setup = setup;
       } else {
-        rt = { id: r.id, tracker: new Tracker(this.trackerOpts), latest: new Map(), open: new Map(),
+        rt = { id: r.id, tracker: new Tracker(this.trackerOpts), latest: new Map(), open: new Map(), parked: [],
                lastFrameAt: -Infinity, lastTick: null, setup };
         this.rooms.set(r.id, rt);
       }
@@ -64,7 +67,8 @@ export class Building {
           open.zones.delete(zoneId);
         }
       }
-      Object.assign(rt, { name: r.name, polygon: r.polygon, zones: newZones, sensorIds: mine.map((s) => s.id) });
+      Object.assign(rt, { name: r.name, polygon: r.polygon, zones: newZones, sensorIds: mine.map((s) => s.id),
+                          unitManaged: mine.some((s) => s.kind === "unit") });
     }
     for (const [id, rt] of this.rooms) if (!seen.has(id)) { this.#endAll(rt, now, "deleted"); this.rooms.delete(id); }
     for (const s of sensors) {
@@ -80,6 +84,16 @@ export class Building {
 
   // A sensor reported in for the first time: remember it, and put it in a room if that's unambiguous
   // (no rooms yet, or exactly one room and it has no sensor). Otherwise it waits to be assigned.
+  // A radar unit that tracks on board and uploads its own results (see central.js). Registered like any
+  // sensor; once a room has one, the hub keeps tracking that room for the live view but records nothing
+  // itself: the unit's uploads are the record.
+  ensureUnit(id, now) {
+    const s = this.store.sensors().find((x) => x.id === id);
+    if (!s) this.#register(id, "unit", now);
+    else if (s.kind !== "unit") { this.flush(); this.store.setSensorKind(id, "unit"); this.reload(now); }
+    return this.store.sensors().find((x) => x.id === id);
+  }
+
   #register(id, kind, now) {
     let roomId = null;
     const rooms = this.store.rooms(), sensors = this.store.sensors();
@@ -108,7 +122,8 @@ export class Building {
       : () => true;
     const roomDets = dets
       .map((d) => ({ ...sensorToRoom({ x: s.mirror ? -d.x : d.x, y: d.y }, s.pose), speed: d.speed }))
-      .filter(inRoom);
+      .filter(inRoom)
+      .filter((p) => !this.#isIgnored(room, p.x, p.y));
     room.latest.set(sensorId, { dets: roomDets, at: now });
     room.lastFrameAt = now;
   }
@@ -130,12 +145,19 @@ export class Building {
       }
       const dets = [];
       for (const { dets: d, at } of room.latest.values()) if (now - at <= FRESH_MS) dets.push(...d);
+      this.#expireParked(room, now);
       for (const ev of room.tracker.step(dets, now, (x, y) => this.#isExit(room, x, y))) {
-        if (ev.type === "enter") room.open.set(ev.track.id, { person: personKey(room, ev.track), start: now, zones: new Map() });
+        if (ev.type === "enter") room.open.set(ev.track.id, this.#resume(room, ev.track, now) ?? { person: personKey(room, ev.track), start: now, zones: new Map() });
+        else if (ev.reason === "lost") this.#park(room, ev.track, now);
         else this.#endTrack(room, ev.track, ev.reason === "timeout" ? ev.track.lastSeen : now, ev.reason === "duplicate");
       }
       if (dt > 0) this.#account(room, now, dt);
     }
+  }
+
+  // Ignore zones: a fan, a curtain, a reflection that never goes away. Nothing seen there reaches the tracker.
+  #isIgnored(room, x, y) {
+    return room.zones?.some((z) => z.kind === "ignore" && inPolygon(z.polygon, x, y)) ?? false;
   }
 
   #isExit(room, x, y) {
@@ -152,7 +174,14 @@ export class Building {
 
   #account(room, now, dt) {
     const day = dayKey(now), people = room.tracker.people;
+    if (room.unitManaged) { this.#followZones(room, now); return; }
     if (people.length) bump(this.pending.roomTime, `${day}|${room.id}`, { day, roomId: room.id }, dt, dt * people.length);
+    if (people.length) {
+      const minute = Math.floor(now / 60000) * 60000, k = `${room.id}|${minute}`;
+      const o = this.pending.occupancy.get(k) ?? { roomId: room.id, minute, occupiedMs: 0, personMs: 0, peak: 0 };
+      o.occupiedMs += dt; o.personMs += dt * people.length; o.peak = Math.max(o.peak, people.length);
+      this.pending.occupancy.set(k, o);
+    }
     const perZone = new Map();
     for (const t of people) {
       const cx = Math.floor(t.x / HEAT_CELL_MM), cy = Math.floor(t.y / HEAT_CELL_MM);
@@ -174,6 +203,20 @@ export class Building {
     for (const [zoneId, n] of perZone) bump(this.pending.zoneTime, `${day}|${zoneId}`, { day, zoneId }, dt, dt * n);
   }
 
+  // Live view only: which zones each person is in, without recording anything.
+  #followZones(room, now) {
+    for (const t of room.tracker.people) {
+      const open = room.open.get(t.id);
+      if (!open) continue;
+      for (const z of room.zones) {
+        if (z.kind !== "area") continue;
+        const inside = inPolygon(z.polygon, t.x, t.y);
+        if (inside && !open.zones.has(z.id)) open.zones.set(z.id, now);
+        else if (!inside) open.zones.delete(z.id);
+      }
+    }
+  }
+
   #endTrack(room, track, end, discard = false) {
     const open = room.open.get(track.id);
     if (!open) return;
@@ -185,9 +228,45 @@ export class Building {
 
   #endAll(room, end, reason) {
     for (const ev of room.tracker.clear(reason)) this.#endTrack(room, ev.track, end);
+    this.#closeParked(room);
+  }
+
+  // Lost mid-room: close their zone visits, but hold the room visit open in case they reappear nearby.
+  #park(room, track, end) {
+    const open = room.open.get(track.id);
+    if (!open) return;
+    room.open.delete(track.id);
+    for (const [zoneId, start] of open.zones) this.#closeVisit(room, open.person, zoneId, start, end);
+    room.parked.push({ person: open.person, start: open.start, end, x: track.x, y: track.y });
+  }
+
+  // A new arrival close to where someone was just lost continues that visit (nearest wins, then oldest).
+  #resume(room, track, now) {
+    let best = -1, bestD = Infinity;
+    room.parked.forEach((p, i) => {
+      const d = Math.hypot(track.x - p.x, track.y - p.y);
+      if (now - p.end <= REENTRY_MS && d <= REENTRY_MM && d < bestD) { best = i; bestD = d; }
+    });
+    if (best < 0) return null;
+    const [p] = room.parked.splice(best, 1);
+    return { person: p.person, start: p.start, zones: new Map() };
+  }
+
+  #expireParked(room, now) {
+    room.parked = room.parked.filter((p) => {
+      if (now - p.end <= REENTRY_MS) return true;
+      this.#closeVisit(room, p.person, null, p.start, p.end);
+      return false;
+    });
+  }
+
+  #closeParked(room) {
+    for (const p of room.parked) this.#closeVisit(room, p.person, null, p.start, p.end);
+    room.parked = [];
   }
 
   #closeVisit(room, person, zoneId, start, end) {
+    if (room.unitManaged) return;
     if (end - start >= MIN_VISIT_MS) this.pending.visits.push({ roomId: room.id, zoneId, person, start, end });
   }
 
@@ -196,11 +275,29 @@ export class Building {
   flush() {
     const p = this.pending;
     this.pending = emptyPending();
-    this.store.writeBatch({ visits: p.visits, zoneTime: [...p.zoneTime.values()], roomTime: [...p.roomTime.values()], heat: [...p.heat.values()] });
+    this.store.writeBatch({ visits: p.visits, zoneTime: [...p.zoneTime.values()], roomTime: [...p.roomTime.values()],
+                            heat: [...p.heat.values()], occupancy: [...p.occupancy.values()] });
+  }
+
+  // Start a room over: drop the people it is tracking (including anyone held as "still") without recording
+  // their visits, and delete its recorded time, visits and heat. The clutter map is kept: furniture is still furniture.
+  resetRoom(roomId) {
+    this.flush();
+    const room = this.rooms.get(roomId);
+    if (room) {
+      room.tracker.clear("reset");
+      room.open.clear();
+      room.parked = [];
+      room.latest.clear();
+    }
+    this.store.resetStats(roomId);
   }
 
   shutdown(now) {
-    for (const room of this.rooms.values()) for (const t of room.tracker.people) this.#endTrack(room, t, now);
+    for (const room of this.rooms.values()) {
+      for (const t of room.tracker.people) this.#endTrack(room, t, now);
+      this.#closeParked(room);
+    }
     this.flush();
   }
 
@@ -248,7 +345,7 @@ export class Building {
 // Anonymous, unique across restarts: the radar can't tell who anyone is, only that it's the same track.
 const SESSION = Date.now().toString(36);
 const personKey = (room, t) => `${SESSION}-${room.id}-${t.id}`;
-const emptyPending = () => ({ visits: [], zoneTime: new Map(), roomTime: new Map(), heat: new Map() });
+const emptyPending = () => ({ visits: [], zoneTime: new Map(), roomTime: new Map(), heat: new Map(), occupancy: new Map() });
 function bump(map, key, base, occupiedMs, personMs) {
   const row = map.get(key) ?? { ...base, occupiedMs: 0, personMs: 0 };
   row.occupiedMs += occupiedMs; row.personMs += personMs;

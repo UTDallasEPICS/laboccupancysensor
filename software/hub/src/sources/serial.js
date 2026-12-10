@@ -43,7 +43,8 @@ export class SerialSource {
       port.set({ dtr: false, rts: false }, () => {});
       this.log.info(`serial: opened ${path}`);
       const key = `serial:${path}`;
-      port.pipe(new ReadlineParser({ delimiter: "\n" })).on("data", (line) => this.router.line(key, line, Date.now()));
+      const reply = (text) => port.write(text);
+      port.pipe(new ReadlineParser({ delimiter: "\n" })).on("data", (line) => this.router.line(key, line, Date.now(), reply));
       port.on("close", () => { this.log.info(`serial: closed ${path}`); this.open.delete(path); this.router.drop(key); });
       port.on("error", (e) => this.log.warn(`serial: ${path}: ${e.message}`));
     });

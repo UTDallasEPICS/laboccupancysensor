@@ -4,12 +4,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { dayKey, HEAT_CELL_MM } from "./building.js";
 import { reanchor } from "../../shared/geometry.js";
+import { ingestBatch, unitConfig, BatchError } from "./central.js";
+import { insights } from "./insights.js";
 
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml", ".json": "application/json" };
 const LIVE_MS = 100;
 
-export function createApi({ store, building, recorder, root, log = console }) {
+// ingestKey: when set, units must send "Authorization: Bearer <key>" to upload or fetch their config.
+export function createApi({ store, building, recorder, root, log = console, ingestKey = null }) {
   const clients = new Set();
   const live = setInterval(() => {
     if (!clients.size) return;
@@ -23,8 +26,30 @@ export function createApi({ store, building, recorder, root, log = console }) {
   });
   const changed = () => building.reload(Date.now());
 
+  const unitAuth = (req) => {
+    if (ingestKey && req.headers.authorization !== `Bearer ${ingestKey}`) throw new HttpError(401, "missing or wrong ingest key");
+  };
   const routes = [
     ["GET", /^\/api\/layout$/, () => layout()],
+
+    // ---- radar units (central database) ----
+    ["POST", /^\/api\/ingest$/, (_, b, __, req) => {
+      unitAuth(req);
+      try { const r = ingestBatch(store, building, b, Date.now()); return r; }
+      catch (e) { if (e instanceof BatchError) throw new HttpError(e.status, e.message); throw e; }
+    }],
+    ["GET", /^\/api\/units\/([\w:.-]+)\/config$/, ([id], _, __, req) => {
+      unitAuth(req);
+      try { return unitConfig(store, id, building.trackerOpts.maxHoldMs); }
+      catch (e) { if (e instanceof BatchError) throw new HttpError(e.status, e.message); throw e; }
+    }],
+    ["GET", /^\/api\/units$/, () => store.unitStatus()],
+    ["GET", /^\/api\/insights$/, (_, __, q) => {
+      const room = find(store.rooms(), Number(q.get("room")));
+      const to = Number(q.get("to")) || Date.now(), from = Number(q.get("from")) || to - 7 * 864e5;
+      building.flush();
+      return insights(store, room.id, from, to);
+    }],
 
     ["POST", /^\/api\/rooms$/, (_, b) => { const id = store.addRoom(str(b.name, "Room")); changed(); return { id }; }],
     ["PUT", /^\/api\/rooms\/(\d+)$/, ([id], b) => {
@@ -33,7 +58,7 @@ export function createApi({ store, building, recorder, root, log = console }) {
       changed(); return { ok: true };
     }],
     ["DELETE", /^\/api\/rooms\/(\d+)$/, ([id]) => { find(store.rooms(), +id); store.deleteRoom(+id); changed(); return { ok: true }; }],
-    ["POST", /^\/api\/rooms\/(\d+)\/reset-stats$/, ([id]) => { building.flush(); store.resetStats(+id); return { ok: true }; }],
+    ["POST", /^\/api\/rooms\/(\d+)\/reset-stats$/, ([id]) => { building.resetRoom(+id); return { ok: true }; }],
 
     ["PUT", /^\/api\/sensors\/([\w:.\-/]+)$/, ([id], b) => {
       const s = find(store.sensors(), decodeURIComponent(id));
@@ -86,7 +111,7 @@ export function createApi({ store, building, recorder, root, log = console }) {
         const m = url.pathname.match(re);
         if (!m || req.method !== method) continue;
         const body = method === "GET" ? {} : await readJson(req);
-        return sendJson(res, 200, fn(m.slice(1), body, url.searchParams));
+        return sendJson(res, 200, fn(m.slice(1), body, url.searchParams, req));
       }
       if (req.method === "GET") return sendStatic(res, url.pathname);
       sendJson(res, 404, { error: "not found" });
@@ -130,7 +155,8 @@ export function createApi({ store, building, recorder, root, log = console }) {
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const find = (list, id) => { const x = list.find((v) => v.id === id); if (!x) throw new HttpError(404, "not found"); return x; };
 const str = (v, fallback) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 60) : fallback);
-const kind = (k) => { if (k !== "area" && k !== "exit") throw new HttpError(400, "kind must be area or exit"); return k; };
+const ZONE_KINDS = ["area", "exit", "ignore"];
+const kind = (k) => { if (!ZONE_KINDS.includes(k)) throw new HttpError(400, "kind must be area, exit or ignore"); return k; };
 const finite = (...v) => v.every(Number.isFinite);
 function poly(p, nullable = false) {
   if (p === null && nullable) return null;
