@@ -1,43 +1,40 @@
-# Hardware Project Template
+# TheLab.ms: Smart Makerspace Occupancy & Presence Analytics Platform
 
-Starter template for **UTDesign EPICS hardware teams**. Generate a repo from this
-template at the start of the semester, then keep three living documents up to date as
-your project evolves:
+Schematic files, assembaly, and opperation instructions for the Knock Knock EPICS project.
 
-| Document                             | Path                        | Purpose                                                                                         |
-| ------------------------------------ | --------------------------- | ----------------------------------------------------------------------------------------------- |
-| **Weekly Progress Report (WPR)**     | `wpr/<semester>/w<n>.md`    | One file per week logging per-member progress, blockers, and project status.                    |
-| **Requirements**                     | `requirements.md`           | Single source of truth for what the build must do, tracked in a requirement matrix with status. |
-| **Architecture Decision Record (ADR)** | `docs/adr/NNN_<slug>.md`  | One file per significant design decision — the options, the choice made, and the trade-offs.    |
+## BOM Per Module:
+- 1x PCB and its associated compoenents (Listed in KiCad PCB schematics)
+- 100g ASA fillament
+- 1x Inland ESP32-WROOM Core Board
+- 1x XT60H-M -> power connector
+- 1x 6-25v battery
+- 1x M-M JST SH 1×4-pin, 1.25 mm connector (https://www.adafruit.com/product/4924?srsltid=AY6E963ZxxsMoXqOxQteJleRJMES_RB09FJ-vIYJPoMwLq4rUlmmII-L)
+- 1x Ai-Thinker RD-03D
+- 4x M3 x 8mm screws (Housing)
+- 4x M5 x 12mm screws (Mounting)
+- (Optional) 1x MicroSD Card
 
-## Getting started
+## Setting Up a Module
 
-1. Click **Use this template → Create a new repository**, or:
-   ```
-   gh repo create UTDallasEPICS/<your-team-repo> --template UTDallasEPICS/hardware-template --private
-   ```
-2. Update `requirements.md` with your project's actual requirements (delete the example rows).
-3. Rename the WPR folder to your current semester and start logging weekly.
-4. Copy `docs/adr/001_template.md` to a new numbered file whenever you make a real design decision.
+1. Print encloser and mounting using ASA and provided files
+2. Order a PCB assembaly from JLCPCB from files provided
+   1. Go to JLCPCB and go to the PCB quote page
+   2. Add Gerber files
+   3. Enable PCBA near the bottom and select confirm
+   4. Upload BOM and CPL files
+   5. Verify components are on pads and confirm for ordering
+4. Flash code to Inland ESP32 module from files provided
+5. Install Inland ESP32 module and MicroSD (optional)
+6. Connect the Ai-Thinker RD-03D to the PCB using the M-M 1×4-pin 1.25 mm connector
+7. Place PCB inside fitted space within the enclosure
+8. Slot the Ai-Thinker RD-03D through the opening in the cover
+9. Mount mounting in desired location using M5 screws
+10. Connect PCB to Battery using the XT60H-M
+11. Use the M3 screws to secure Housing cover
+12. Place housing into the mount and adjust as needed
 
-## Conventions
+## Opperating the Interface
 
-### Weekly Progress Reports
+- 
 
-- One folder per semester, named `s<n>_<season><yy>` — e.g. `s1_fall26` for the first
-  semester of a project starting Fall 2026, `s2_spring27` for its second semester.
-- One file per week inside that folder, named `w<n>.md` (`w1.md`, `w2.md`, …).
-- Fill out the report before your weekly lab/standup so mentors and partners can follow along.
 
-### Requirements
-
-- Every requirement gets a stable ID (`REQ-F-01`, `REQ-NF-01`, …) that never changes or is reused.
-- Update the **Status** column as work progresses; log scope changes in the **Change Log**.
-- Map each requirement to the GitHub issue, design doc, drawing, or test that satisfies it.
-
-### Architecture Decision Records
-
-- Number ADRs sequentially: `001`, `002`, … Never renumber or delete an ADR — supersede it instead.
-- Write one when a decision is hard to reverse or the reasoning would otherwise be lost
-  (component/material selection, mechanism choice, power architecture, safety approach, etc.).
-- Keep `001_template.md` as the blank template; copy it to start a new record.
