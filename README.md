@@ -37,4 +37,7 @@ Schematic files, assembaly, and opperation instructions for the Knock Knock EPIC
 
 - 
 
-
+### Notes:
+- ESP32 pins on PCB are 19 2.54mm pins per side, 23mm appart
+- Power input must be between 6 volts and 25 volts
+- Pin connections and orientation of the ESP32 are noted on back of PCB
