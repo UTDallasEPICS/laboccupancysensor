@@ -1,0 +1,18 @@
+# Board check: logs "PULLSCAN pin:DU" every 2 s (see pullscan.h). Reflash rd03d.yaml afterwards.
+esphome:
+  name: pullscan
+  friendly_name: RD-03D pull scan
+  includes: [pullscan.h]
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+interval:
+  - interval: 2s
+    then:
+      - lambda: pu_report();

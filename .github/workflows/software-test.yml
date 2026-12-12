@@ -1,0 +1,19 @@
+name: software tests
+on:
+  push:
+    paths: ["software/**", ".github/workflows/software-test.yml"]
+  pull_request:
+    paths: ["software/**", ".github/workflows/software-test.yml"]
+jobs:
+  hub:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: software/hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test   # includes the JS ↔ C++ tracker parity check (uses the runner's g++)

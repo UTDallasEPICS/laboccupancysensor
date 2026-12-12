@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Presence · Insights</title>
+<link rel="stylesheet" href="/web/style.css">
+<link rel="stylesheet" href="/web/insights.css">
+</head>
+<body class="page insights">
+<header id="topbar"></header>
+<main class="page-main">
+  <div class="page-head">
+    <div><h1 id="title">Insights</h1><p id="range-note">How the room is used over time.</p></div>
+    <div class="right">
+      <div class="seg" role="group" aria-label="Range">
+        <button data-days="1">Today</button><button data-days="7" class="on">7 days</button><button data-days="30">30 days</button>
+      </div>
+    </div>
+  </div>
+  <div class="tiles" id="kpis"></div>
+  <div class="grid">
+    <figure class="card wide">
+      <figcaption class="card-h"><h2>When the room is used</h2><span class="sub" id="hour-sub"></span></figcaption>
+      <div class="body"><div class="chart" id="by-hour"></div>
+      <details><summary>Show as table</summary><div id="by-hour-table"></div></details></div>
+    </figure>
+    <figure class="card">
+      <figcaption class="card-h"><h2>Where people spend their time</h2><span class="sub">person-time across the floor</span></figcaption>
+      <div class="body"><div class="chart" id="heat"></div><div class="ramp" id="heat-ramp"></div></div>
+    </figure>
+    <figure class="card">
+      <figcaption class="card-h"><h2>Zones</h2><span class="sub">person-hours per zone</span></figcaption>
+      <div class="body" id="zones"></div>
+    </figure>
+    <figure class="card wide">
+      <figcaption class="card-h"><h2>Day by day</h2><span class="sub">hours the room was occupied</span></figcaption>
+      <div class="body"><div class="chart" id="by-day"></div>
+      <details><summary>Show as table</summary><div id="by-day-table"></div></details></div>
+    </figure>
+  </div>
+</main>
+<div id="tip" class="tip" hidden></div>
+<script type="module" src="/web/insights.js"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+# Lists the Wi-Fi networks this ESP32 can see (it is 2.4 GHz only): logs "WIFISCAN '<ssid>' ch=<n> rssi=<dBm> auth=<0|1>"
+# every 15 s. It never joins anything. Reflash rd03d.yaml afterwards.
+esphome:
+  name: wifiscan
+  friendly_name: RD-03D Wi-Fi scan
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: "no-such-network-for-scanning"
+  password: "unused-password"
+  reboot_timeout: 0s
+
+interval:
+  - interval: 15s
+    then:
+      - lambda: |-
+          auto &res = wifi::global_wifi_component->get_scan_result();
+          ESP_LOGI("wifiscan", "WIFISCAN ---- %u networks", (unsigned) res.size());
+          for (auto &r : res)
+            ESP_LOGI("wifiscan", "WIFISCAN '%s' ch=%u rssi=%d auth=%d", r.get_ssid().c_str(), r.get_channel(), r.get_rssi(), (int) r.get_with_auth());
