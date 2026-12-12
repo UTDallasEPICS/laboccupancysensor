@@ -1,0 +1,18 @@
+# Software SD test for the mirrored-J1 board: borrows GPIO7 from the flash (see sdborrow.h). Read-only.
+# Logs "SDBORROW ..." every ~10 s. Reflash rd03d.yaml afterwards.
+esphome:
+  name: sdborrow
+  friendly_name: RD-03D SD borrow test
+  includes: [sdborrow.h]
+  on_boot:
+    priority: -100
+    then:
+      - lambda: sb_start();
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO

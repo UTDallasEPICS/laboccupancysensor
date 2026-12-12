@@ -1,0 +1,17 @@
+# Finds the GPIO wired to the radar's RX (radar TX on GPIO19): see txprobe.h. Logs "TXPROBE ..." every 5 s.
+esphome:
+  name: txprobe
+  friendly_name: RD-03D TX probe
+  includes: [txprobe.h]
+  on_boot:
+    priority: -100
+    then:
+      - lambda: tp_start();
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO

@@ -1,0 +1,18 @@
+# dependencies and build output
+node_modules/
+__pycache__/
+.esphome/
+
+# local data: the live database, logs and raw recordings (samples/ holds a published one)
+data/
+recordings/
+
+# credentials
+secrets.yaml
+
+# vendor datasheet (copyrighted; see docs/HARDWARE.md for where to get it)
+*.pdf
+
+# OS / editor
+.DS_Store
+.claude/

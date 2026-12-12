@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Presence · Live</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body class="live">
+<header id="topbar"></header>
+
+<div id="stage">
+  <canvas id="map" aria-label="Live floor plan"></canvas>
+
+  <div class="hud" id="hud">
+    <div class="label" id="hud-room">Room</div>
+    <div class="big"><b id="hud-count">0</b><span id="hud-unit">people</span></div>
+    <div class="foot" id="hud-foot"></div>
+  </div>
+
+  <div class="maptools" id="maptools" role="toolbar" aria-label="Map layers">
+    <button data-layer="heat" title="Where people have spent time today">Heatmap</button>
+    <button data-layer="trails" title="Where each person walked in the last 10 seconds">Trails</button>
+    <button data-layer="raw" title="What the radar itself reports, before tracking">Radar targets</button>
+  </div>
+
+  <div class="mode-hint" id="zone-hint" hidden><span>Drag a rectangle on the map to add a zone</span><button id="zone-cancel">Cancel</button></div>
+
+  <div class="legend" id="legend">
+    <span><i class="person"></i>Moving</span>
+    <span><i class="still"></i>Still</span>
+    <span><i class="held"></i>Held, not seen</span>
+    <span id="legend-raw"><i class="raw"></i>Radar target</span>
+  </div>
+
+  <div class="panel corner" id="ed-panel" hidden>
+    <div class="title">Room layout</div>
+    <div class="row"><span>Width</span><input type="text" class="len" id="ed-w" spellcheck="false"></div>
+    <div class="row"><span>Depth</span><input type="text" class="len" id="ed-d" spellcheck="false"></div>
+    <div class="row" id="ed-sensor-row" hidden><span>Sensor</span><select id="ed-sensor"></select></div>
+    <div class="msg" id="ed-hint"></div>
+    <div class="actions"><button class="primary" id="ed-save">Save layout</button><button id="ed-cancel">Cancel</button></div>
+  </div>
+
+  <div class="panel center" id="cal-panel" hidden>
+    <div class="step" id="cal-step"></div>
+    <div class="title" id="cal-title"></div>
+    <div class="count" id="cal-count"></div>
+    <div class="msg" id="cal-msg"></div>
+    <div class="bar"><div id="cal-bar"></div></div>
+    <div class="actions">
+      <button id="cal-retry" hidden>Retry</button>
+      <button id="cal-skip" hidden>Skip</button>
+      <button id="cal-cancel">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<aside class="inspector">
+  <section>
+    <div class="card-h"><h2>In the room</h2><span class="count" id="people-count"></span></div>
+    <div class="list" id="people"></div>
+  </section>
+
+  <section>
+    <div class="card-h"><h2>Zones</h2><span class="count">today</span>
+      <div class="right"><button class="sm" id="add-zone"></button></div></div>
+    <div class="list" id="zones"></div>
+  </section>
+
+  <section>
+    <div class="card-h"><input class="name title" id="room-name" spellcheck="false" aria-label="Room name" title="Rename room"></div>
+    <dl class="kv">
+      <dt>Size</dt><dd id="room-size"></dd>
+      <dt>Occupied today</dt><dd id="room-time"></dd>
+      <dt>Sensors</dt><dd id="room-sensors"></dd>
+    </dl>
+    <div class="actions">
+      <button id="draw-room"></button>
+      <button id="walk-room" title="Walk to each corner and stand still while the radar measures it"></button>
+      <button class="ghost" id="clear-room" hidden>Clear walls</button>
+    </div>
+  </section>
+
+  <footer>
+    <a class="button sm" href="/web/insights.html" id="to-insights"></a>
+    <a class="button sm" href="/api/visits.csv" id="export"></a>
+  </footer>
+</aside>
+
+<script type="module" src="/web/app.js"></script>
+</body>
+</html>

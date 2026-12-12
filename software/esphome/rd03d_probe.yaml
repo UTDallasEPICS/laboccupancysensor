@@ -1,0 +1,46 @@
+# Probe build: asks the radar read-only questions using the HLK-LD2450-style command set and logs
+# every reply frame (FD FC FB FA ... 04 03 02 01). Nothing is written to the radar's settings.
+esphome:
+  name: rd03d
+  friendly_name: RD-03D Radar
+  on_boot:
+    priority: -100
+    then:
+      - delay: 3s
+      - uart.write: [0xFD,0xFC,0xFB,0xFA, 0x02,0x00, 0x90,0x00, 0x04,0x03,0x02,0x01]            # multi-target, outside config mode (what ESPHome does)
+      - delay: 600ms
+      - uart.write: [0xFD,0xFC,0xFB,0xFA, 0x04,0x00, 0xFF,0x00, 0x01,0x00, 0x04,0x03,0x02,0x01]  # enable config
+      - delay: 400ms
+      - uart.write: [0xFD,0xFC,0xFB,0xFA, 0x02,0x00, 0x90,0x00, 0x04,0x03,0x02,0x01]            # multi-target (already the mode in use)
+      - delay: 400ms
+      - uart.write: [0xFD,0xFC,0xFB,0xFA, 0x02,0x00, 0xA0,0x00, 0x04,0x03,0x02,0x01]            # firmware version, retry
+      - delay: 800ms
+      - uart.write: [0xFD,0xFC,0xFB,0xFA, 0x02,0x00, 0xFE,0x00, 0x04,0x03,0x02,0x01]            # end config
+      - logger.log: "probe done"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+uart:
+  id: uart_rd03d
+  rx_pin: GPIO16
+  tx_pin: GPIO17
+  baud_rate: 256000
+  debug:
+    direction: BOTH
+    dummy_receiver: true
+    after:
+      delimiter: [0x04, 0x03, 0x02, 0x01]
+      timeout: 30ms
+    sequence:
+      - lambda: |-
+          // Only log command traffic, not the 10 Hz data frames.
+          if (bytes.size() < 4 || bytes[bytes.size() - 4] != 0x04 || bytes[bytes.size() - 1] != 0x01) return;
+          std::string s; char h[4];
+          for (auto b : bytes) { snprintf(h, sizeof(h), "%02X ", b); s += h; }
+          ESP_LOGI("probe", "%s %s", direction == uart::UART_DIRECTION_RX ? "RX" : "TX", s.c_str());
