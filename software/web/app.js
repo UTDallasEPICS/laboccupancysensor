@@ -152,7 +152,7 @@ function draw() {
     ctx.strokeRect(drag[0][0], drag[0][1], drag[1][0] - drag[0][0], drag[1][1] - drag[0][1]); ctx.setLineDash([]);
   }
 
-  for (const s of sensors) if (s.pose) drawSensor(ctx, view, s.pose, css(liveSensor(s.id)?.live ? "--ink" : "--muted"));
+  for (const s of sensors) if (s.pose) drawSensor(ctx, view, s.pose, css(liveSensor(s.id)?.live || liveSensor(s.id)?.reporting ? "--ink" : "--muted"));
   calibration.draw(ctx, view);
 
   // What the radar itself reports this frame: small rings, crossed out where an ignore zone drops them.
@@ -293,7 +293,7 @@ function render() {
   const [a, b, c] = r?.polygon ?? [];
   $("room-size").textContent = r?.polygon ? `${fmtLen(Math.hypot(b.x - a.x, b.y - a.y), imperial(), 1)} × ${fmtLen(Math.hypot(c.x - b.x, c.y - b.y), imperial(), 1)}` : "Walls not set";
   $("room-time").textContent = fmtDur(rt?.occupiedMs ?? 0);
-  const sensors = roomSensors(), liveN = sensors.filter((s) => liveSensor(s.id)?.live).length;
+  const sensors = roomSensors(), liveN = sensors.filter((s) => liveSensor(s.id)?.live || liveSensor(s.id)?.reporting).length;
   setHtml("room-sensors", sensors.length ? `${liveN} of ${sensors.length} live · <a href="/web/devices.html">Manage</a>` : `None · <a href="/web/devices.html">Assign</a>`);
   setHtml("draw-room", `${icon("walls")}${r?.polygon ? "Edit walls" : "Draw walls"}`);
   $("clear-room").hidden = !r?.polygon;

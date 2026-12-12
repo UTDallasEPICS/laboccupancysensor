@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/index.js",
+    "tunnel": "node tools/tunnel.js",
     "test": "node --test \"test/*.test.js\"",
     "replay": "node src/replay.js",
     "c1001": "node tools/c1001/panel.js",

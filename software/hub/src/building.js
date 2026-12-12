@@ -7,6 +7,7 @@ import { sensorToRoom, roomToSensor, inPolygon, distToPolygon, reanchor } from "
 export const DEFAULT_POSE = { x: 0, y: 0, phi: Math.PI / 2 };   // room frame = sensor frame
 const FOV_RAD = (60 * Math.PI) / 180, RANGE_MM = 8000;           // RD-03D: ±60°, 8 m
 const FRESH_MS = 300;          // a sensor's last frame counts toward the room's picture for this long
+const REPORT_MS = 150000;      // a unit's last upload batch (about one a minute) counts as "reporting" for this long
 const LIVE_MS = 2000;          // no frame from any of a room's sensors for this long = room is blind
 const BLIND_RESET_MS = 60000;  // blind this long = nothing can be inferred any more; end everyone's visit
 const MAX_TICK_MS = 5000;      // longer gaps between ticks (process stalled, Mac asleep) are not counted
@@ -24,6 +25,7 @@ export class Building {
     this.store = store;
     this.rooms = new Map();     // id -> runtime
     this.sensors = new Map();   // id -> runtime
+    this.reports = new Map();   // unit id -> { at, health }: its last upload batch (units track on board)
     this.pending = emptyPending();
     this.trackerOpts = { ...TRACKER_DEFAULTS, maxHoldMs: store.setting("maxHoldMs", TRACKER_DEFAULTS.maxHoldMs) };
     this.reload(0);
@@ -87,6 +89,13 @@ export class Building {
   // A radar unit that tracks on board and uploads its own results (see central.js). Registered like any
   // sensor; once a room has one, the hub keeps tracking that room for the live view but records nothing
   // itself: the unit's uploads are the record.
+  // A unit's upload batch arrived (over Wi-Fi or USB): it is tracking on board even with no frames here.
+  unitReported(id, now, health) { this.reports.set(id, { at: now, health: health ?? {} }); }
+  #reporting(id, now) {
+    const r = this.reports.get(id);
+    return !!r && now - r.at < REPORT_MS && r.health.live !== false;
+  }
+
   ensureUnit(id, now) {
     const s = this.store.sensors().find((x) => x.id === id);
     if (!s) this.#register(id, "unit", now);
@@ -106,9 +115,13 @@ export class Building {
   // ---- input ----
 
   // dets in the sensor's own frame (mm, mm/s)
-  ingest(sensorId, kind, dets, now) {
+  // via: "wifi" for a unit's live frames posted over the network (see api.js); dropped while the same unit's
+  // frames also arrive over USB, so a unit on both doesn't feed the tracker twice.
+  ingest(sensorId, kind, dets, now, via = "usb") {
     if (!this.sensors.has(sensorId)) this.#register(sensorId, kind, now);
     const s = this.sensors.get(sensorId);
+    if (via === "usb") s.lastUsbAt = now;
+    else if (now - (s.lastUsbAt ?? -Infinity) < LIVE_MS) return;
     s.lastFrameAt = now;
     s.raw = dets;
     s.frameTimes.push(now);
@@ -327,6 +340,7 @@ export class Building {
       rooms: [...this.rooms.values()].map((r) => ({
         id: r.id,
         live: now - r.lastFrameAt < LIVE_MS,
+        reporting: [...this.sensors.values()].some((s) => s.roomId === r.id && this.#reporting(s.id, now)),
         people: r.tracker.people.map((t) => ({
           key: personKey(r, t), x: Math.round(t.x), y: Math.round(t.y), state: stateOf(t),
           since: r.open.get(t.id)?.start ?? t.born, lastSeen: t.lastSeen,
@@ -334,8 +348,9 @@ export class Building {
         })),
       })),
       sensors: [...this.sensors.values()].map((s) => ({
-        id: s.id, live: now - s.lastFrameAt < LIVE_MS,
-        fps: s.frameTimes.length > 1 ? (s.frameTimes.length - 1) / ((s.frameTimes.at(-1) - s.frameTimes[0]) / 1000) : 0,
+        id: s.id, live: now - s.lastFrameAt < LIVE_MS, reporting: this.#reporting(s.id, now),
+        fps: s.frameTimes.length > 1 ? (s.frameTimes.length - 1) / ((s.frameTimes.at(-1) - s.frameTimes[0]) / 1000)
+          : this.#reporting(s.id, now) ? this.reports.get(s.id).health.fps ?? 0 : 0,
         raw: s.raw,
       })),
     };

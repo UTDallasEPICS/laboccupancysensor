@@ -107,6 +107,7 @@ export function initShell(page) {
     if (!shell.connected) { cls = "bad"; text = "Hub offline"; }
     else if (!mine.length) text = "No sensor in this room";
     else if (lr?.live) { cls = "ok live"; text = mine.length > 1 ? `Live · ${liveN} of ${mine.length} sensors` : "Live"; }
+    else if (lr?.reporting) { cls = "ok"; text = "Connected over Wi-Fi · updates each minute"; }
     else { cls = "warn"; text = "No data from sensors"; }
     status.className = `pill ${cls}`;
     status.textContent = text;

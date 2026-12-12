@@ -48,6 +48,7 @@ export function ingestBatch(store, building, raw, now = Date.now()) {
   if (store.batchSeen(b.unit, b.boot, b.seq)) return { ok: true, duplicate: true };
   const unit = building.ensureUnit(b.unit, now);
   store.setUnitStatus(b.unit, { received: now, boot: b.boot, seq: b.seq, layout: b.layout, health: b.health });
+  building.unitReported?.(b.unit, now, b.health);
   if (unit.roomId == null) throw new BatchError(409, "unit is not assigned to a room yet");
   const roomId = unit.roomId;
   const zoneIds = new Set(store.zones().filter((z) => z.roomId === roomId && z.kind === "area").map((z) => z.id));

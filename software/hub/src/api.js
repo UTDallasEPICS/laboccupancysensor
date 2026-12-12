@@ -43,6 +43,22 @@ export function createApi({ store, building, recorder, root, log = console, inge
       try { return unitConfig(store, id, building.trackerOpts.maxHoldMs); }
       catch (e) { if (e instanceof BatchError) throw new HttpError(e.status, e.message); throw e; }
     }],
+    // Live frames from a unit over Wi-Fi: {"frames":[[ageMs, x, y, speed, ...], ...]}, a few posts a second.
+    // Replayed with their original spacing so the live view moves smoothly (a fraction of a second behind).
+    ["POST", /^\/api\/units\/([\w:.-]+)\/live$/, ([id], b, __, req) => {
+      unitAuth(req);
+      if (!building.sensors.has(id)) throw new HttpError(404, "unknown unit");
+      const frames = Array.isArray(b?.frames) ? b.frames.slice(-50) : [];
+      const ok = frames.filter((f) => Array.isArray(f) && f.length % 3 === 1 && f.length <= 10 && f.every(Number.isFinite));
+      const oldest = Math.max(...ok.map((f) => f[0]));
+      for (const f of ok) {
+        const dets = [];
+        for (let i = 1; i < f.length; i += 3) dets.push({ x: f[i], y: f[i + 1], speed: f[i + 2] });
+        const delay = Math.min(2000, Math.max(0, oldest - f[0]));   // the oldest frame now, the rest as they were spaced
+        setTimeout(() => building.ingest(id, "unit", dets, Date.now(), "wifi"), delay);
+      }
+      return { ok: true, frames: ok.length };
+    }],
     ["GET", /^\/api\/units$/, () => store.unitStatus()],
     ["GET", /^\/api\/insights$/, (_, __, q) => {
       const room = find(store.rooms(), Number(q.get("room")));
