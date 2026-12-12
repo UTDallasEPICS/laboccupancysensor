@@ -38,7 +38,8 @@ The same lines work over any transport:
 - **USB serial** (`hub/src/sources/serial.js`): the hub scans for ESP32 USB bridges (CP210x, CH34x, FTDI) every
   3 s, opens them at 115200 baud and reconnects after unplugging. Several boards on a USB hub just work.
 - **UDP** (`hub/src/sources/udp.js`): datagrams to port 5170, one or more newline-separated lines each. The hub
-  listens on this today; the firmware doesn't send it yet.
+  listens on this, but `rd03d.yaml` doesn't use it: over Wi-Fi a unit uploads batches and posts live frames
+  over HTTP instead (next sections).
 - **Replay** (`hub/src/replay.js`): `recordings/*.jsonl`, one `{"t": epoch_ms, "s": sensor_id, "l": line}` per row.
 
 `router.js` keys everything by the `RDID`, not by the port/address it arrived on, so a board keeps its identity
@@ -106,8 +107,9 @@ Results are buffered in memory and written in one transaction every 5 s.
 
 ## Radar units and the central database
 
-The end state is many radar units (RD-03D + ESP32 + SD card, on battery) feeding one database. A unit can't
-stream ~10 frames/s over Wi-Fi on battery, so it **tracks on board**: `esphome/components/presence` runs the
+The end state is many radar units (RD-03D + ESP32 on the team's PCB, on battery) feeding one database. Sending
+every frame to a central computer to track there would make the record depend on an unbroken Wi-Fi stream, so a
+unit **tracks on board**: `esphome/components/presence` runs the
 same tracker and room accounting as the hub (the C++ port, checked against the JS by the parity harness), and
 uploads only what it concluded.
 
@@ -141,6 +143,12 @@ A **batch** (`presence::Batcher`, applied by `hub/src/central.js`) is additive, 
   `hub/test/flashring.test.js` runs it against a simulated flash chip that loses power mid-write.
 - **People** are stored as `<unit>-<boot>-<track id>`. A room with a unit in it is *unit-managed*: the hub
   still tracks its USB/UDP frames for the live view, but records nothing itself; the uploads are the record.
+- **Live view over Wi-Fi:** separately from batches, the unit posts its newest frames about every 250 ms to
+  `POST /api/units/<id>/live` (`{"frames":[[ageMs,x,y,speed,...],...]}`, one keep-alive connection). The hub
+  replays them, with their original spacing, into the same live view as USB frames (ignored while USB frames
+  for that unit are arriving). They are display only: a lost post loses nothing in the record.
+- **Hub address over USB:** `PHUB <url>` on the USB console sets the unit's upload address (kept in NVS). The
+  hub sends it to every unit on USB when `data/public-url` exists, which `npm run tunnel` writes.
 - **Equivalence:** `hub/test/central.test.js` replays a recording through the firmware's C++ (Room + Batcher)
   and the batches stored centrally must equal, table by table, what the hub stores tracking it itself.
   `node tools/unit-sim.js <recording>` does the same against a running hub.
@@ -182,10 +190,17 @@ Raw frames are **not** stored in the database (they'd be ~1 M rows/sensor/day); 
 | `GET /api/insights?room=&from=&to=` | totals, hour-of-day, per-day, zones, heat, sensor health (the Insights page) |
 | `POST /api/ingest` | a unit's batch (see above); 409 = unit not in a room yet, retry later |
 | `GET /api/units/:id/config` | a unit's layout and its version |
+| `POST /api/units/:id/live` | a unit's latest radar frames, for the live view |
 | `GET /api/units` | last report from every unit |
 
-The two unit endpoints require `Authorization: Bearer <PRESENCE_INGEST_KEY>` when that is set. Otherwise no
-authentication. It binds to `127.0.0.1` unless `PRESENCE_HOST` says otherwise.
+The unit endpoints (`ingest`, `config`, `live`) require `Authorization: Bearer <PRESENCE_INGEST_KEY>` when that is
+set. Otherwise there is no authentication. It binds to `127.0.0.1` unless `PRESENCE_HOST` says otherwise.
+
+**Gateway.** When `PRESENCE_INGEST_KEY` is set, the hub also listens on `127.0.0.1:8770` with *only* those three
+unit endpoints (everything else is 404). `npm run tunnel` (`hub/tools/tunnel.js`) points a Cloudflare quick
+tunnel at this port, so a network that isolates devices (UTD CometNet) can still reach the hub without exposing
+the UI or the settings API. The script restarts the tunnel when Cloudflare drops it and writes the new address
+to `data/public-url`.
 
 ## Configuration
 
@@ -197,3 +212,5 @@ authentication. It binds to `127.0.0.1` unless `PRESENCE_HOST` says otherwise.
 | `PRESENCE_DB` | `data/presence.db` |
 | `PRESENCE_RECORDINGS` | `recordings/` |
 | `PRESENCE_INGEST_KEY` | unset (unit uploads unauthenticated; set it before exposing the hub) |
+| `PRESENCE_GATEWAY_PORT` | 8770 (the unit-only gateway; needs `PRESENCE_INGEST_KEY`) |
+| `PRESENCE_PUBLIC_URL_FILE` | `data/public-url` (written by `npm run tunnel`, read by the hub) |

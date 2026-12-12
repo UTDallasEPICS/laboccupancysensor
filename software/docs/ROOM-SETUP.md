@@ -83,8 +83,16 @@ hub/scripts/install-service.sh      # start at login, restart if it crashes
 hub/scripts/uninstall-service.sh    # undo
 ```
 
-macOS doesn't let background services read Desktop/Documents/Downloads, so move the project out of those first
-(the script checks). On Linux, use a systemd unit running `node hub/src/index.js`.
+For modules that upload over Wi-Fi, give the service its settings when you install it; they are saved with it
+(run it again to change them):
 
-To reach the UI from other devices set `PRESENCE_HOST=0.0.0.0`. There is no login, so only do that on a network
-you trust.
+```sh
+PRESENCE_HOST=0.0.0.0 PRESENCE_INGEST_KEY=<presence_key from esphome/secrets.yaml> hub/scripts/install-service.sh
+```
+
+macOS doesn't let background services read Desktop/Documents/Downloads, so move the project out of those first
+(the script checks). On Linux, use a systemd unit running `node hub/src/index.js` with the same variables in
+`Environment=`. The computer must not sleep, or uploads wait on the modules until it wakes.
+
+`PRESENCE_HOST=0.0.0.0` makes the UI reachable from other devices too. There is no login, so only do that on a
+network you trust. Back up `data/presence.db` (all layout and history) now and then.
