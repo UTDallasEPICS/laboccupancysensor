@@ -39,6 +39,10 @@ class PresenceUnit : public Component {
   void set_time(time::RealTimeClock *t) { time_ = t; }
   void set_upload_url(const std::string &u) { upload_url_ = u; }
   void set_config_url(const std::string &u) { config_url_ = u; }
+  // Change the hub at runtime (e.g. from a text entity on the unit's web page): "http://10.0.0.5:8765" or a full
+  // ".../api/ingest" URL. Empty = USB only. Safe to call from the main loop at any time, also before setup().
+  void set_hub_url(const std::string &u, bool persist = false);
+  void set_dns_server(const std::string &ip) { dns_server_ = ip; }
   void set_api_key(const std::string &k) { api_key_ = k; }
   void set_upload_interval(uint32_t ms) { upload_interval_ = ms; }
   void set_serial_batches(bool on) { serial_batches_ = on; }
@@ -55,6 +59,8 @@ class PresenceUnit : public Component {
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
  protected:
+  std::string config_url_for_(const std::string &upload) const;
+  void start_upload_task_();
   static int64_t mono_ms();
   bool clock_valid() const;
   static int64_t epoch_ms();
@@ -63,10 +69,21 @@ class PresenceUnit : public Component {
   std::string health_json_(int64_t now);
   static void upload_task_(void *arg);
   void upload_loop_();
+  // Live view over Wi-Fi: the newest radar frames, posted a few times a second on a kept-open connection.
+  struct LiveFrame { int64_t t; uint8_t n; int16_t xys[9]; };
+  std::deque<LiveFrame> live_frames_;   // guarded by mu_
+  std::atomic<bool> live_on_{false};
+  static void live_task_(void *arg);
+  void live_loop_();
   int http_(const char *method, const std::string &url, const std::string &body, std::string *response);
 
   time::RealTimeClock *time_{nullptr};
-  std::string upload_url_, config_url_, api_key_;
+  std::string upload_url_, config_url_, api_key_;   // guarded by mu_ once the upload task runs
+  bool setup_done_{false}, upload_started_{false};
+  int64_t last_net_log_{0};
+  std::string dns_server_;
+  std::string last_error_;   // why the last request failed to connect (guarded by mu_)
+  void prefer_dns_();
   uint32_t upload_interval_{60000};
   bool serial_batches_{true};
   int batch_items_{24};

@@ -23,8 +23,15 @@ logger:
 # whether or not it's connected. If the network is missing, the board opens the "RD03D-Setup"
 # AP, where the captive portal (or Improv over USB) can set another one.
 wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
+  networks:
+    # UTD's CometNet is WPA2-Enterprise: the unit signs in with a NetID (in secrets.yaml, never committed).
+    - ssid: CometNet
+      eap:
+        identity: !secret cometnet_identity
+        username: !secret cometnet_identity
+        password: !secret cometnet_password
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
   reboot_timeout: 0s   # never reboot over Wi-Fi trouble; logging doesn't need it
   ap:
     ssid: RD03D-Setup
@@ -59,8 +66,12 @@ presence:
   id: unit
   time_id: sntp_time
   upload_interval: 60s
-  # upload_url: https://central.example/api/ingest
-  # api_key: !secret presence_key
+  # Default hub: the demo laptop on a network that lets devices talk (PRESENCE_HOST=0.0.0.0 and the same key).
+  # On CometNet (devices isolated) run `npm run tunnel` on the laptop and plug the unit in over USB once: the hub
+  # sends it the tunnel's public address ("PHUB" line), which the unit keeps and uses instead of this one.
+  upload_url: http://10.159.171.30:8765/api/ingest
+  api_key: !secret presence_key
+  dns_server: 1.1.1.1   # UTD's resolver can lag on new tunnel names; it stays as the backup
   # sd_card: {clk_pin: 17, mosi_pin: 23, miso_pin: 16, cs_pin: 5}   # once CMD is on GPIO23 (next board revision)
 
 # Live page with every sensor at http://rd03d.local/ (also serves /events as SSE).

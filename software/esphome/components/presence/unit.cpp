@@ -10,6 +10,7 @@
 #define PRESENCE_CRT_BUNDLE 1
 #endif
 #include "esp_http_client.h"
+#include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -169,25 +170,27 @@ static uint32_t next_boot() {
   nvs_close(h);
   return boot;
 }
-static std::string load_config() {
+static std::string load_str(const char *key) {
   nvs_handle_t h;
   std::string s;
   size_t len = 0;
   if (nvs_open("presence", NVS_READONLY, &h) != ESP_OK) return s;
-  if (nvs_get_str(h, "cfg", nullptr, &len) == ESP_OK && len > 1) {
+  if (nvs_get_str(h, key, nullptr, &len) == ESP_OK && len > 1) {
     s.resize(len);
-    if (nvs_get_str(h, "cfg", &s[0], &len) == ESP_OK) s.resize(len - 1); else s.clear();
+    if (nvs_get_str(h, key, &s[0], &len) == ESP_OK) s.resize(len - 1); else s.clear();
   }
   nvs_close(h);
   return s;
 }
-static void save_config(const std::string &s) {
+static void save_str(const char *key, const std::string &s) {
   nvs_handle_t h;
   if (nvs_open("presence", NVS_READWRITE, &h) != ESP_OK) return;
-  nvs_set_str(h, "cfg", s.c_str());
+  if (s.empty()) nvs_erase_key(h, key); else nvs_set_str(h, key, s.c_str());
   nvs_commit(h);
   nvs_close(h);
 }
+static std::string load_config() { return load_str("cfg"); }
+static void save_config(const std::string &s) { save_str("cfg", s); }
 
 // ---- setup / loop ----
 
@@ -202,11 +205,13 @@ void PresenceUnit::setup() {
   std::string cached = load_config();
   if (!cached.empty()) this->apply_config_(cached, false);
 
-  if (this->config_url_.empty() && !this->upload_url_.empty()) {
-    std::string u = this->upload_url_;
-    size_t p = u.rfind("/api/ingest");
-    if (p != std::string::npos) this->config_url_ = u.substr(0, p) + "/api/units/" + this->unit_id_ + "/config";
+  std::string saved_hub = load_str("hub");
+  if (!saved_hub.empty()) {
+    ESP_LOGI(TAG, "Hub from the last PHUB: %s", saved_hub.c_str());
+    this->upload_url_ = saved_hub;
+    this->config_url_.clear();
   }
+  if (this->config_url_.empty() && !this->upload_url_.empty()) this->config_url_ = this->config_url_for_(this->upload_url_);
 
 #ifdef USE_PRESENCE_SD
   {
@@ -249,14 +254,53 @@ void PresenceUnit::setup() {
   if (this->queue_->size()) ESP_LOGI(TAG, "%u batches waiting in the %s queue from before the reboot", (unsigned) this->queue_->size(), this->queue_kind_);
 
   this->next_tick_ = this->last_emit_ = this->stats_since_ = mono_ms();
-  if (!this->upload_url_.empty()) xTaskCreate(upload_task_, "presence_up", 8192, this, 1, nullptr);
+  this->setup_done_ = true;
+  if (!this->upload_url_.empty()) this->start_upload_task_();
+}
+
+std::string PresenceUnit::config_url_for_(const std::string &upload) const {
+  size_t p = upload.rfind("/api/ingest");
+  return p == std::string::npos ? std::string() : upload.substr(0, p) + "/api/units/" + this->unit_id_ + "/config";
+}
+
+void PresenceUnit::start_upload_task_() {
+  if (this->upload_started_) return;
+  this->upload_started_ = true;
+  xTaskCreate(upload_task_, "presence_up", 8192, this, 1, nullptr);
+  this->live_on_ = true;
+  xTaskCreate(live_task_, "presence_live", 8192, this, 1, nullptr);
+}
+
+void PresenceUnit::set_hub_url(const std::string &in, bool persist) {
+  std::string u = in;
+  while (!u.empty() && (u.back() == '/' || u.back() == ' ')) u.pop_back();
+  while (!u.empty() && u.front() == ' ') u.erase(0, 1);
+  if (!u.empty() && u.find("://") == std::string::npos) u = "http://" + u;
+  if (!u.empty() && u.rfind("/api/ingest") == std::string::npos) u += "/api/ingest";
+  {
+    std::lock_guard<std::mutex> l(this->mu_);
+    if (u == this->upload_url_) return;
+    this->upload_url_ = u;
+    this->config_url_ = this->unit_id_.empty() || u.empty() ? std::string() : this->config_url_for_(u);
+  }
+  if (persist) save_str("hub", u);
+  ESP_LOGI(TAG, "Hub set to %s", u.empty() ? "USB only" : u.c_str());
+  if (this->setup_done_ && !u.empty()) this->start_upload_task_();
 }
 
 void PresenceUnit::add_frame(uint8_t count, const int16_t *xys) {
   std::vector<::presence::Detection> dets;
   dets.reserve(count);
   for (uint8_t i = 0; i < count; i++) dets.push_back({(double) xys[i * 3], (double) xys[i * 3 + 1], (double) xys[i * 3 + 2]});
-  this->room_->ingest(dets, mono_ms());
+  int64_t now = mono_ms();
+  this->room_->ingest(dets, now);
+  if (this->live_on_) {
+    LiveFrame f{now, (uint8_t) std::min<int>(count, 3), {}};
+    memcpy(f.xys, xys, f.n * 3 * sizeof(int16_t));
+    std::lock_guard<std::mutex> l(this->mu_);
+    this->live_frames_.push_back(f);
+    while (this->live_frames_.size() > 20) this->live_frames_.pop_front();   // hub unreachable: keep only the newest
+  }
   this->frames_++;
   if (count > 1) this->multi_frames_++;
   if (count > this->max_targets_) this->max_targets_ = count;
@@ -280,6 +324,8 @@ void PresenceUnit::loop() {
         char c = (char) buf[i];
         if (c == '\n' || c == '\r') {
           if (this->rx_line_.rfind("PCONFIG ", 0) == 0) this->apply_config_(this->rx_line_.substr(8), true);
+          // The hub over USB telling the unit where to upload over Wi-Fi (e.g. a tunnel URL): kept across reboots.
+          else if (this->rx_line_.rfind("PHUB ", 0) == 0) this->set_hub_url(this->rx_line_.substr(5), true);
           this->rx_line_.clear();
         } else if (this->rx_line_.size() < 8192) {
           this->rx_line_ += c;
@@ -299,6 +345,34 @@ void PresenceUnit::loop() {
     this->last_emit_ = now;
     this->emit_batches_(now);
   }
+
+#ifdef USE_WIFI
+  // Network status for bring-up on a new network: address, whether the clock is set, last upload result.
+  if (now - this->last_net_log_ >= 30000) {
+    this->last_net_log_ = now;
+    if (network::is_connected()) {
+      char ip[40] = "?";
+      for (auto &a : network::get_ip_addresses())
+        if (a.is_set() && a.is_ip4()) { a.str_to(ip); break; }
+      int st;
+      {
+        std::lock_guard<std::mutex> l(this->mu_);
+        st = this->last_status_;
+      }
+      std::string hub, err;
+      {
+        std::lock_guard<std::mutex> l(this->mu_);
+        hub = this->upload_url_;
+        err = this->last_error_;
+      }
+      ESP_LOGI(TAG, "PNET ip=%s rssi=%d clock=%s upload=%d%s%s hub=%s", ip, wifi::global_wifi_component->wifi_rssi(),
+               this->time_ != nullptr && this->time_->now().is_valid() ? "set" : "NOT SET", st,
+               st == 200 || err.empty() ? "" : " err=", st == 200 ? "" : err.c_str(), hub.c_str());
+    } else {
+      ESP_LOGI(TAG, "PNET not connected");
+    }
+  }
+#endif
 }
 
 // Package everything collected since the last batch. With the time known, batches carry Unix ms and go to the
@@ -392,17 +466,103 @@ void PresenceUnit::apply_config_(const std::string &text, bool save) {
 // ---- upload (own task: TLS handshakes take seconds) ----
 
 void PresenceUnit::upload_task_(void *arg) { static_cast<PresenceUnit *>(arg)->upload_loop_(); }
+void PresenceUnit::live_task_(void *arg) { static_cast<PresenceUnit *>(arg)->live_loop_(); }
+
+// Every ~250 ms: POST {"frames":[[ageMs,x,y,speed,...],...]} to <hub>/api/units/<id>/live, reusing one
+// keep-alive connection (a TLS handshake per post would be far too slow). The hub replays the frames into its
+// live view; nothing here is stored, so frames that can't be sent are simply dropped.
+void PresenceUnit::live_loop_() {
+  esp_http_client_handle_t h = nullptr;
+  std::string url, body;
+  std::vector<LiveFrame> frames;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(250));
+    std::string base;
+    {
+      std::lock_guard<std::mutex> l(this->mu_);
+      base = this->upload_url_;
+      frames.assign(this->live_frames_.begin(), this->live_frames_.end());
+      this->live_frames_.clear();
+    }
+    if (frames.empty() || base.empty() || !network::is_connected()) continue;
+    size_t p = base.rfind("/api/ingest");
+    if (p == std::string::npos) continue;
+    std::string want = base.substr(0, p) + "/api/units/" + this->unit_id_ + "/live";
+    if (h != nullptr && want != url) { esp_http_client_cleanup(h); h = nullptr; }
+    if (h == nullptr) {
+      url = want;
+      esp_http_client_config_t c = {};
+      c.url = url.c_str();
+      c.timeout_ms = 5000;
+      c.method = HTTP_METHOD_POST;
+      c.keep_alive_enable = true;
+#ifdef PRESENCE_CRT_BUNDLE
+      if (url.rfind("https://", 0) == 0) c.crt_bundle_attach = esp_crt_bundle_attach;
+#endif
+      h = esp_http_client_init(&c);
+      if (h == nullptr) { vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
+      if (!this->api_key_.empty()) esp_http_client_set_header(h, "Authorization", ("Bearer " + this->api_key_).c_str());
+      esp_http_client_set_header(h, "Content-Type", "application/json");
+    }
+    int64_t now = mono_ms();
+    body = "{\"frames\":[";
+    char num[16];
+    for (size_t i = 0; i < frames.size(); i++) {
+      if (i) body += ',';
+      snprintf(num, sizeof(num), "[%d", (int) (now - frames[i].t));
+      body += num;
+      for (int k = 0; k < frames[i].n * 3; k++) { snprintf(num, sizeof(num), ",%d", frames[i].xys[k]); body += num; }
+      body += ']';
+    }
+    body += "]}";
+    esp_http_client_set_post_field(h, body.data(), body.size());
+    esp_err_t err = esp_http_client_perform(h);
+    int st = err == ESP_OK ? esp_http_client_get_status_code(h) : -1;
+    if (st != 200) {
+      // Start over with a fresh connection, and wait longer if the hub doesn't know this route (an older hub).
+      esp_http_client_cleanup(h);
+      h = nullptr;
+      vTaskDelay(pdMS_TO_TICKS(st == 404 || st == 401 ? 30000 : 2000));
+    }
+  }
+}
+
+// Put dns_server_ first and the network's own DNS second. Re-checked every pass: a DHCP renewal resets it.
+void PresenceUnit::prefer_dns_() {
+  if (this->dns_server_.empty()) return;
+  esp_netif_t *n = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  if (n == nullptr) return;
+  esp_ip4_addr_t want;
+  if (esp_netif_str_to_ip4(this->dns_server_.c_str(), &want) != ESP_OK) return;
+  esp_netif_dns_info_t main{}, backup{};
+  esp_netif_get_dns_info(n, ESP_NETIF_DNS_MAIN, &main);
+  if (main.ip.type == ESP_IPADDR_TYPE_V4 && main.ip.u_addr.ip4.addr == want.addr) return;
+  if (main.ip.type == ESP_IPADDR_TYPE_V4 && main.ip.u_addr.ip4.addr != 0) esp_netif_set_dns_info(n, ESP_NETIF_DNS_BACKUP, &main);
+  backup.ip.type = ESP_IPADDR_TYPE_V4;
+  backup.ip.u_addr.ip4 = want;
+  esp_netif_set_dns_info(n, ESP_NETIF_DNS_MAIN, &backup);
+  ESP_LOGI(TAG, "DNS: %s first, " IPSTR " as backup", this->dns_server_.c_str(), IP2STR(&main.ip.u_addr.ip4));
+}
 
 void PresenceUnit::upload_loop_() {
   uint32_t backoff = 2000, last_config = 0;
   bool have_config = false;
   std::string batch, resp;
+  std::string upload_url, config_url;
   for (;;) {
     if (!network::is_connected()) { vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
+    this->prefer_dns_();
+    {
+      std::lock_guard<std::mutex> l(this->mu_);
+      if (upload_url != this->upload_url_) have_config = false;   // a new hub: fetch its layout
+      upload_url = this->upload_url_;
+      config_url = this->config_url_;
+    }
+    if (upload_url.empty()) { vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
     uint32_t t = (uint32_t) mono_ms();
-    if (!this->config_url_.empty() && (!have_config || t - last_config > CONFIG_EVERY_MS)) {
+    if (!config_url.empty() && (!have_config || t - last_config > CONFIG_EVERY_MS)) {
       last_config = t;
-      int st = this->http_("GET", this->config_url_, "", &resp);
+      int st = this->http_("GET", config_url, "", &resp);
       if (st == 200) {
         have_config = true;
         std::lock_guard<std::mutex> l(this->mu_);
@@ -415,7 +575,7 @@ void PresenceUnit::upload_loop_() {
       any = this->queue_->front(batch);
     }
     if (!any) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }
-    int st = this->http_("POST", this->upload_url_, batch, &resp);
+    int st = this->http_("POST", upload_url, batch, &resp);
     {
       std::lock_guard<std::mutex> l(this->mu_);
       this->last_status_ = st;
@@ -426,7 +586,7 @@ void PresenceUnit::upload_loop_() {
     // 409: the unit isn't in a room yet; 401: wrong key; 5xx / no connection: server trouble. Keep it, retry.
     if (st == 409) have_config = false;
     vTaskDelay(pdMS_TO_TICKS(backoff));
-    backoff = std::min<uint32_t>(backoff * 2, 60000);
+    backoff = std::min<uint32_t>(backoff * 2, 30000);
   }
 }
 
@@ -443,8 +603,23 @@ int PresenceUnit::http_(const char *method, const std::string &url, const std::s
   if (!this->api_key_.empty()) esp_http_client_set_header(h, "Authorization", ("Bearer " + this->api_key_).c_str());
   if (!body.empty()) esp_http_client_set_header(h, "Content-Type", "application/json");
   int status = -1;
-  if (esp_http_client_open(h, body.size()) == ESP_OK) {
-    if (body.empty() || esp_http_client_write(h, body.data(), body.size()) == (int) body.size()) {
+  esp_err_t err = esp_http_client_open(h, body.size());
+  if (err != ESP_OK) {
+    std::lock_guard<std::mutex> l(this->mu_);
+    this->last_error_ = esp_err_to_name(err);
+  }
+  if (err == ESP_OK) {
+    // TLS writes are capped (~4 KB a record): keep writing until the whole batch is out.
+    size_t sent = 0;
+    while (sent < body.size()) {
+      int w = esp_http_client_write(h, body.data() + sent, body.size() - sent);
+      if (w <= 0) break;
+      sent += w;
+    }
+    if (sent < body.size()) {
+      std::lock_guard<std::mutex> l(this->mu_);
+      this->last_error_ = "write failed after " + std::to_string(sent) + " of " + std::to_string(body.size()) + " bytes";
+    } else {
       esp_http_client_fetch_headers(h);
       status = esp_http_client_get_status_code(h);
       response->clear();

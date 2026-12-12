@@ -31,6 +31,7 @@ AUTO_LOAD = ["json"]
 CONF_UPLOAD_URL = "upload_url"
 CONF_CONFIG_URL = "config_url"
 CONF_API_KEY = "api_key"
+CONF_DNS_SERVER = "dns_server"
 CONF_UPLOAD_INTERVAL = "upload_interval"
 CONF_SERIAL_BATCHES = "serial_batches"
 CONF_BATCH_ITEMS = "batch_items"
@@ -65,6 +66,8 @@ CONFIG_SCHEMA = cv.Schema(
         # Default: the upload URL with /api/ingest replaced by /api/units/<unit>/config
         cv.Optional(CONF_CONFIG_URL): _url,
         cv.Optional(CONF_API_KEY): cv.string,
+        # Preferred DNS for uploads (the network's own stays as backup): for campus resolvers that lag or block.
+        cv.Optional(CONF_DNS_SERVER): cv.ipv4address,
         cv.Optional(CONF_UPLOAD_INTERVAL, default="60s"): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_SERIAL_BATCHES, default=True): cv.boolean,
         # Records per batch; keep batches under the logger's line buffer when serial_batches is on.
@@ -76,6 +79,10 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config):
+    # HTTPS uploads (e.g. through a tunnel) need the CA bundle to verify the server; ESPHome leaves it off.
+    from esphome.components.esp32 import add_idf_sdkconfig_option
+    add_idf_sdkconfig_option("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE", True)
+    add_idf_sdkconfig_option("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL", True)
     # ESPHome leaves these out of the IDF build unless a component asks for them.
     for c in ("esp_http_client", "esp-tls", "tcp_transport"):
         esp32.include_builtin_idf_component(c)
@@ -91,6 +98,8 @@ async def to_code(config):
         cg.add(var.set_config_url(config[CONF_CONFIG_URL]))
     if CONF_API_KEY in config:
         cg.add(var.set_api_key(config[CONF_API_KEY]))
+    if CONF_DNS_SERVER in config:
+        cg.add(var.set_dns_server(str(config[CONF_DNS_SERVER])))
     cg.add(var.set_upload_interval(config[CONF_UPLOAD_INTERVAL].total_milliseconds))
     cg.add(var.set_serial_batches(config[CONF_SERIAL_BATCHES]))
     cg.add(var.set_batch_items(config[CONF_BATCH_ITEMS]))
