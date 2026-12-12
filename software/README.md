@@ -43,7 +43,7 @@ You need: an ESP32 dev board, an RD-03D, 4 jumper wires, a Mac/Linux machine wit
 2. **Flash the firmware**
    ```sh
    cd esphome
-   cp secrets.example.yaml secrets.yaml      # fill in Wi-Fi etc.
+   cp secrets.example.yaml secrets.yaml      # fill in every key (see docs/FIRMWARE.md)
    uvx esphome@2026.9.1 run rd03d.yaml --device /dev/cu.usbserial-XXXX
    ```
    Details and troubleshooting: [docs/FIRMWARE.md](docs/FIRMWARE.md).
